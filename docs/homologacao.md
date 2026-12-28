@@ -28,11 +28,7 @@ completa sem as outras verificacoes, use `npm test`.
 - Testes atuais: 3 unitarios, 40 de regras/operacoes, 4 de integracao de autenticacao.
 - O emulador e iniciado e encerrado pelo comando; precisa de acesso a rede
   para instalar a CLI e baixar os emuladores inicialmente.
-- Em 28/12/2026, lint, TypeScript, os tres testes unitarios e o build passaram.
-  A suite de emuladores nao foi executada nesta maquina: Java e CLI
-  indisponiveis, instalacao pela rede bloqueada. A auditoria npm tambem nao concluiu por
-  indisponibilidade do servico de rede. A aprovacao da suite
-  completa, da auditoria atual, do teste de interface e do backup e obrigatoria.
+- Em 28/12/2026, o GitHub Actions aprovou lint, TypeScript e os 47 testes (3 unitarios, 40 de regras/operacoes e 4 de autenticacao). A primeira auditoria encontrou 19 vulnerabilidades; uma atualizacao do lockfile sem --force retornou zero. A nova suite completa, o teste de interface e o backup ainda precisam ser confirmados antes de publicar.
 
 ## 2. Testar a interface
 
