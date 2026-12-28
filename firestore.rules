@@ -98,10 +98,21 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/vehicles/$(data.vehicleId)).data;
     }
 
+    // Legacy vehicles may have an explicit null or no odometer at all.
+    function linkedVehicleKm(data) {
+      let km = linkedVehicleData(data).get("currentKm", null);
+      return km == null ? 0 : km;
+    }
+
     function canOperateLinkedVehicle(data) {
       return isAppUser() &&
         linkedVehicleExists(data) &&
         canAccessVehicleData(linkedVehicleData(data));
+    }
+
+    function preservesRecordVehicleStore() {
+      return request.resource.data.vehicleId == resource.data.vehicleId &&
+        request.resource.data.get("storeId", null) == resource.data.get("storeId", null);
     }
 
     function matchesLinkedVehicleStore(data) {
@@ -135,10 +146,12 @@ service cloud.firestore {
     // ============================
 
     function vehicleOperationalUpdateOnly() {
-      let changed = request.resource.data.diff(resource.data).changedKeys();
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
       return changed.hasOnly([
         "status",
         "currentKm",
+        "activeRouteId",
+        "activeMaintenanceId",
         "vehicleNotes",
         "updatedVehicleNotesAt",
         "updatedVehicleNotesById",
@@ -151,42 +164,24 @@ service cloud.firestore {
     }
 
     function routeOperationalUpdateOnly() {
-      let changed = request.resource.data.diff(resource.data).changedKeys();
-      return changed.hasOnly([
-        "endKm",
-        "endAt",
-        "distanceKm",
-        "status",
-        "destino",
-        "observacoes",
-        "finishedAt",
-        "finishedById",
-        "finishedByName",
-        "canceledAt",
-        "canceledById",
-        "canceledByName",
-        "cancelReason",
-        "updatedObsAt",
-        "updatedObsById",
-        "updatedObsByName"
-      ]) &&
-        (
-          !changed.hasAny(["finishedById"]) ||
-          request.resource.data.finishedById == request.auth.uid
-        ) &&
-        (
-          !changed.hasAny(["canceledById"]) ||
-          request.resource.data.canceledById == request.auth.uid
-        ) &&
-        (
-          !changed.hasAny(["updatedObsById"]) ||
-          request.resource.data.updatedObsById == request.auth.uid
-        );
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let next = request.resource.data;
+      return (next.status == resource.data.status && changed.hasOnly([
+        "lastAuditId", "observacoes", "updatedObsAt", "updatedObsById", "updatedObsByName"
+      ]) && next.updatedObsById == request.auth.uid && next.updatedObsByName == currentUserData().name) ||
+      (resource.data.status == "em_andamento" && next.status == "finalizada" && changed.hasOnly([
+        "lastAuditId", "endKm", "endAt", "distanceKm", "status", "destino", "observacoes",
+        "finishedAt", "finishedById", "finishedByName"
+      ]) && next.finishedById == request.auth.uid && next.finishedByName == currentUserData().name) ||
+      (resource.data.status == "em_andamento" && next.status == "cancelada" && changed.hasOnly([
+        "lastAuditId", "status", "canceledAt", "canceledById", "canceledByName", "cancelReason"
+      ]) && next.canceledById == request.auth.uid && next.canceledByName == currentUserData().name);
     }
 
     function maintenanceCompletionUpdateOnly() {
-      let changed = request.resource.data.diff(resource.data).changedKeys();
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
       return changed.hasOnly([
+        "lastAuditId",
         "status",
         "endKm",
         "endDate"
@@ -194,11 +189,12 @@ service cloud.firestore {
     }
 
     function routeAdminCorrectionAllowed() {
-      let changed = request.resource.data.diff(resource.data).changedKeys();
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
       return adminAuditFieldsAreValid() &&
         linkedVehicleExists(request.resource.data) &&
-        matchesLinkedVehicleStore(request.resource.data) &&
+        preservesRecordVehicleStore() &&
         changed.hasOnly([
+          "lastAuditId",
           "vehicleId",
           "vehiclePlate",
           "vehicleModel",
@@ -252,11 +248,12 @@ service cloud.firestore {
     }
 
     function fuelingAdminCorrectionAllowed() {
-      let changed = request.resource.data.diff(resource.data).changedKeys();
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
       return adminAuditFieldsAreValid() &&
         linkedVehicleExists(request.resource.data) &&
-        matchesLinkedVehicleStore(request.resource.data) &&
+        preservesRecordVehicleStore() &&
         changed.hasOnly([
+          "lastAuditId",
           "vehicleId",
           "vehiclePlate",
           "vehicleModel",
@@ -291,11 +288,12 @@ service cloud.firestore {
     }
 
     function maintenanceAdminCorrectionAllowed() {
-      let changed = request.resource.data.diff(resource.data).changedKeys();
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
       return adminAuditFieldsAreValid() &&
         linkedVehicleExists(request.resource.data) &&
-        matchesLinkedVehicleStore(request.resource.data) &&
+        preservesRecordVehicleStore() &&
         changed.hasOnly([
+          "lastAuditId",
           "vehicleId",
           "vehiclePlate",
           "vehicleModel",
@@ -339,6 +337,102 @@ service cloud.firestore {
         );
     }
 
+
+    // Validacoes comuns tambem se aplicam aos administradores.
+    function validKm(value) { return value is number && value >= 0 && value <= 1000000000; }
+    function positive(value) { return value is number && value > 0 && value <= 1000000000; }
+    function recordWasReleased(kind, id) {
+      return !existsAfter(/databases/$(database)/documents/$(kind)/$(id)) ||
+        getAfter(/databases/$(database)/documents/$(kind)/$(id)).data.status != "em_andamento";
+    }
+    function validVehicleState(vehicleId) {
+      let data = request.resource.data;
+      let routeId = data.get("activeRouteId", null);
+      let maintenanceId = data.get("activeMaintenanceId", null);
+      return data.operationsVersion == 1 && (
+        (data.status == "disponivel" && routeId == null && maintenanceId == null) ||
+        (data.status == "em_rota" && routeId is string && maintenanceId == null &&
+          getAfter(/databases/$(database)/documents/routes/$(routeId)).data.vehicleId == vehicleId &&
+          getAfter(/databases/$(database)/documents/routes/$(routeId)).data.status == "em_andamento") ||
+        (data.status == "manutencao" && maintenanceId is string && routeId == null &&
+          getAfter(/databases/$(database)/documents/maintenances/$(maintenanceId)).data.vehicleId == vehicleId &&
+          getAfter(/databases/$(database)/documents/maintenances/$(maintenanceId)).data.status == "em_andamento")
+      );
+    }
+    function vehicleKmIsValid() {
+      let previousKm = resource.data.get("currentKm", null);
+      let nextKm = request.resource.data.get("currentKm", null);
+      return (nextKm == null && previousKm == null) ||
+        (validKm(nextKm) && (previousKm == null || nextKm >= previousKm));
+    }
+    function vehicleLocksAreReleased() {
+      let oldRoute = resource.data.get("activeRouteId", null);
+      let oldMaintenance = resource.data.get("activeMaintenanceId", null);
+      return (oldRoute == null || request.resource.data.get("activeRouteId", null) == oldRoute ||
+        recordWasReleased("routes", oldRoute)) &&
+        (oldMaintenance == null || request.resource.data.get("activeMaintenanceId", null) == oldMaintenance ||
+        recordWasReleased("maintenances", oldMaintenance));
+    }
+    function validDriverLock(driverId) {
+      let oldId = resource.data.get("activeRouteId", null);
+      let nextId = request.resource.data.get("activeRouteId", null);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(["activeRouteId"]) &&
+        (nextId == null || (nextId is string &&
+          request.resource.data.operationsVersion == 1 && request.resource.data.active == true &&
+          getAfter(/databases/$(database)/documents/routes/$(nextId)).data.driverId == driverId &&
+          getAfter(/databases/$(database)/documents/routes/$(nextId)).data.status == "em_andamento" &&
+          canOperateLinkedVehicle(getAfter(/databases/$(database)/documents/routes/$(nextId)).data))) &&
+        (oldId == null || oldId == nextId ||
+          ((isAdmin() || canOperateLinkedVehicle(get(/databases/$(database)/documents/routes/$(oldId)).data)) &&
+            (recordWasReleased("routes", oldId) ||
+              getAfter(/databases/$(database)/documents/routes/$(oldId)).data.driverId != driverId)));
+    }
+    function validRoute(data) {
+      return data.vehicleId is string && data.driverId is string && hasStore(data) &&
+        validKm(data.startKm) && data.startAt is string &&
+        data.status in ["em_andamento", "finalizada", "cancelada"] &&
+        (data.status != "finalizada" || (validKm(data.endKm) && data.endKm >= data.startKm &&
+          data.distanceKm == data.endKm - data.startKm && data.endAt is string)) &&
+        (data.status != "cancelada" || hasNonEmptyString(data.cancelReason));
+    }
+    function routeLocksMatch(routeId, data) {
+      let vehicle = getAfter(/databases/$(database)/documents/vehicles/$(data.vehicleId)).data;
+      let driver = getAfter(/databases/$(database)/documents/drivers/$(data.driverId)).data;
+      return vehicle.operationsVersion == 1 && driver.operationsVersion == 1 &&
+        (data.status != "em_andamento" ||
+          (vehicle.activeRouteId == routeId && vehicle.status == "em_rota" &&
+           driver.activeRouteId == routeId && driver.active == true &&
+           driver.storeId == vehicle.storeId && vehicle.currentKm >= data.startKm)) &&
+        (data.status == "em_andamento" ||
+          (vehicle.get("activeRouteId", null) != routeId && driver.get("activeRouteId", null) != routeId));
+    }
+    function validMaintenance(data) {
+      return hasStore(data) && positive(data.odometerKm) && positive(data.cost) &&
+        hasNonEmptyString(data.type) && data.date is string &&
+        data.status in ["em_andamento", "concluida"] &&
+        (data.status != "concluida" || (validKm(data.endKm) && data.endKm >= data.odometerKm && data.endDate is string));
+    }
+    function maintenanceLockMatches(id, data) {
+      let vehicle = getAfter(/databases/$(database)/documents/vehicles/$(data.vehicleId)).data;
+      return vehicle.operationsVersion == 1 &&
+        (data.status != "em_andamento" ||
+          (vehicle.activeMaintenanceId == id && vehicle.status == "manutencao" && vehicle.currentKm >= data.odometerKm)) &&
+        (data.status == "em_andamento" || vehicle.get("activeMaintenanceId", null) != id);
+    }
+    function validFueling(data) {
+      return hasStore(data) && data.date is string && positive(data.odometerKm) &&
+        positive(data.liters) && positive(data.pricePerL) && positive(data.total) &&
+        data.liters >= data.total / data.pricePerL - 0.011 &&
+        data.liters <= data.total / data.pricePerL + 0.011;
+    }
+    function hasAudit(kind, id, before, after) {
+      let auditId = after == null ? kind + "_" + id + "_delete" : after.lastAuditId;
+      let event = getAfter(/databases/$(database)/documents/auditLogs/$(auditId)).data;
+      return !exists(/databases/$(database)/documents/auditLogs/$(auditId)) &&
+        event.actorId == request.auth.uid && event.targetCollection == kind && event.targetId == id &&
+        event.before == before && event.after == after && event.occurredAt == request.time;
+    }
+
     // ============================
     // USERS
     // ============================
@@ -347,13 +441,22 @@ service cloud.firestore {
       // para o app conseguir identificar o bloqueio e encerrar a sessao.
       allow read: if isSelf(userId) || isAdmin();
 
-      allow create, delete: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.role in ["admin", "user"] &&
+        request.resource.data.active is bool && request.resource.data.mustChangePassword is bool &&
+        request.resource.data.createdAt == request.time && hasAudit("users", userId, null, request.resource.data);
+      allow delete: if isAdmin() && userId != request.auth.uid;
 
-      allow update: if isAdmin() || (
-        isSelf(userId) &&
-        request.resource.data.diff(resource.data).changedKeys().hasOnly([
-          "mustChangePassword"
-        ])
+      allow update: if (isAdmin() && request.resource.data.role in ["admin", "user"] &&
+        request.resource.data.active is bool && request.resource.data.mustChangePassword is bool &&
+        request.resource.data.email == resource.data.email &&
+        hasAudit("users", userId, resource.data, request.resource.data) &&
+        (userId != request.auth.uid ||
+          (request.resource.data.role == resource.data.role && request.resource.data.active == true))) || (
+        isSelf(userId) && currentUserIsActive() && request.resource.data.mustChangePassword is bool &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "mustChangePassword", "lastLoginAt"
+        ]) && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(["lastLoginAt"]) ||
+          request.resource.data.lastLoginAt == request.time)
       );
     }
 
@@ -365,7 +468,14 @@ service cloud.firestore {
       // Listagens/queries ficam bloqueadas para reduzir enumeracao de acessos.
       allow get: if true;
       allow list: if false;
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.keys().hasOnly(["email", "userId"]) &&
+        getAfter(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.username == username &&
+        getAfter(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.email == request.resource.data.email;
+      allow update: if isAdmin() && request.resource.data.keys().hasOnly(["email", "userId"]) &&
+        request.resource.data.userId == resource.data.userId &&
+        getAfter(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.username == username &&
+        getAfter(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.email == request.resource.data.email;
+      allow delete: if isAdmin();
     }
 
     // ============================
@@ -375,13 +485,15 @@ service cloud.firestore {
     // ============================
     match /vehicles/{vehicleId} {
       allow read: if canAccessVehicleData(resource.data);
-
-      allow create, delete: if isAdmin();
-
-      allow update: if isAdmin() || (
-        canAccessVehicleData(resource.data) &&
-        vehicleOperationalUpdateOnly()
-      );
+      allow create: if isAdmin() && request.resource.data.status == "disponivel" &&
+        validVehicleState(vehicleId) &&
+        validKm(request.resource.data.get("currentKm", null));
+      allow delete: if isAdmin() && resource.data.status == "disponivel" &&
+        resource.data.get("activeRouteId", null) == null && resource.data.get("activeMaintenanceId", null) == null;
+      allow update: if canAccessVehicleData(resource.data) && vehicleKmIsValid() &&
+        validVehicleState(vehicleId) && vehicleLocksAreReleased() &&
+        (resource.data.status == "disponivel" || request.resource.data.storeId == resource.data.storeId) &&
+        (isAdmin() || vehicleOperationalUpdateOnly());
     }
 
     // ============================
@@ -392,22 +504,20 @@ service cloud.firestore {
     // ============================
     match /drivers/{driverId} {
       allow read: if isAppUser();
-
-      allow create: if isAdmin() || (
-        isResponsibleIn(request.resource.data) &&
-        isSameStore(request.resource.data)
+      allow create: if (isAdmin() || (isResponsibleIn(request.resource.data) && isSameStore(request.resource.data))) &&
+        request.resource.data.operationsVersion == 1 && request.resource.data.get("activeRouteId", null) == null &&
+        request.resource.data.active is bool && hasNonEmptyString(request.resource.data.name);
+      allow update: if isAppUser() && (
+        validDriverLock(driverId) || (
+          (isAdmin() || (isResponsibleIn(resource.data) && isSameStore(resource.data))) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+            isAdmin() ? ["name", "active", "storeId", "responsibleUserId", "responsibleUserName"] : ["name", "active"]) &&
+          hasNonEmptyString(request.resource.data.name) && request.resource.data.active is bool &&
+          (resource.data.get("activeRouteId", null) == null ||
+            (request.resource.data.active == true && request.resource.data.storeId == resource.data.storeId))
+        )
       );
-
-      allow update: if isAdmin() || (
-        isResponsibleIn(resource.data) &&
-        isSameStore(resource.data) &&
-        request.resource.data.diff(resource.data).changedKeys().hasOnly([
-          "name",
-          "active"
-        ])
-      );
-
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() && resource.data.get("activeRouteId", null) == null;
     }
 
     // ============================
@@ -416,29 +526,31 @@ service cloud.firestore {
     // - update comum cobre finalizar, cancelar e observacoes
     // ============================
     match /routes/{routeId} {
-      allow read: if isAdmin() ||
-        isResponsibleIn(resource.data) ||
-        canOperateLinkedVehicle(resource.data);
-
-      allow create: if isAdmin() || (
-        isResponsibleIn(request.resource.data) &&
-        canOperateLinkedVehicle(request.resource.data) &&
-        matchesLinkedVehicleStore(request.resource.data)
-      );
-
-      allow update: if
-        (
-          isAdmin() &&
-          routeAdminCorrectionAllowed()
-        ) || (
-          routeOperationalUpdateOnly() &&
-          (
-            isResponsibleIn(resource.data) ||
-            canOperateLinkedVehicle(resource.data)
-          )
-        );
-
-      allow delete: if isAdmin();
+      allow read: if isAdmin() || isResponsibleIn(resource.data) || canOperateLinkedVehicle(resource.data);
+      allow create: if request.resource.data.keys().hasOnly([
+        "vehicleId", "vehiclePlate", "vehicleModel", "storeId", "driverId", "driverName", "origem", "destino",
+        "startKm", "startAt", "status", "responsibleUserId", "responsibleUserName", "endKm", "endAt",
+        "distanceKm", "observacoes", "createdAt", "createdById", "createdByName", "lastAuditId"
+      ]) && canOperateLinkedVehicle(request.resource.data) &&
+        request.resource.data.createdById == request.auth.uid &&
+        request.resource.data.responsibleUserId == request.auth.uid && matchesLinkedVehicleStore(request.resource.data) &&
+        validRoute(request.resource.data) && request.resource.data.status == "em_andamento" &&
+        linkedVehicleData(request.resource.data).status == "disponivel" &&
+        request.resource.data.startKm >= linkedVehicleKm(request.resource.data) &&
+        routeLocksMatch(routeId, request.resource.data) && hasAudit("routes", routeId, null, request.resource.data);
+      allow update: if validRoute(request.resource.data) && preservesRecordVehicleStore() &&
+        (resource.data.status != "em_andamento" || matchesLinkedVehicleStore(request.resource.data)) &&
+        routeLocksMatch(routeId, request.resource.data) &&
+        hasAudit("routes", routeId, resource.data, request.resource.data) &&
+        (resource.data.status != "em_andamento" || request.resource.data.status != "finalizada" ||
+          request.resource.data.endKm >= linkedVehicleKm(resource.data)) &&
+        ((isAdmin() && routeAdminCorrectionAllowed() && request.resource.data.status == resource.data.status) ||
+          (routeOperationalUpdateOnly() && (isResponsibleIn(resource.data) || canOperateLinkedVehicle(resource.data)) &&
+            (request.resource.data.status == resource.data.status || resource.data.status == "em_andamento")));
+      allow delete: if isAdmin() && hasAudit("routes", routeId, resource.data, null) &&
+        (resource.data.status != "em_andamento" ||
+          (getAfter(/databases/$(database)/documents/vehicles/$(resource.data.vehicleId)).data.get("activeRouteId", null) != routeId &&
+           getAfter(/databases/$(database)/documents/drivers/$(resource.data.driverId)).data.get("activeRouteId", null) != routeId));
     }
 
     // ============================
@@ -447,18 +559,19 @@ service cloud.firestore {
     // - edicao/exclusao seguem admin-only como no front atual
     // ============================
     match /fuelings/{fuelingId} {
-      allow read: if isAdmin() ||
-        isResponsibleIn(resource.data) ||
-        canOperateLinkedVehicle(resource.data);
-
-      allow create: if isAdmin() || (
-        isResponsibleIn(request.resource.data) &&
-        canOperateLinkedVehicle(request.resource.data) &&
-        matchesLinkedVehicleStore(request.resource.data)
-      );
-
-      allow update: if isAdmin() && fuelingAdminCorrectionAllowed();
-      allow delete: if isAdmin();
+      allow read: if isAdmin() || isResponsibleIn(resource.data) || canOperateLinkedVehicle(resource.data);
+      allow create: if request.resource.data.keys().hasOnly([
+        "vehicleId", "vehiclePlate", "vehicleModel", "storeId", "responsibleUserId", "responsibleUserName",
+        "date", "odometerKm", "liters", "pricePerL", "total", "stationName", "lastAuditId"
+      ]) && canOperateLinkedVehicle(request.resource.data) && matchesLinkedVehicleStore(request.resource.data) &&
+        request.resource.data.responsibleUserId == request.auth.uid && validFueling(request.resource.data) &&
+        linkedVehicleData(request.resource.data).status != "manutencao" &&
+        request.resource.data.odometerKm >= linkedVehicleKm(request.resource.data) &&
+        getAfter(/databases/$(database)/documents/vehicles/$(request.resource.data.vehicleId)).data.currentKm >= request.resource.data.odometerKm &&
+        hasAudit("fuelings", fuelingId, null, request.resource.data);
+      allow update: if isAdmin() && fuelingAdminCorrectionAllowed() && validFueling(request.resource.data) &&
+        hasAudit("fuelings", fuelingId, resource.data, request.resource.data);
+      allow delete: if isAdmin() && hasAudit("fuelings", fuelingId, resource.data, null);
     }
 
     // ============================
@@ -467,37 +580,123 @@ service cloud.firestore {
     // - update comum cobre conclusao de manutencao
     // ============================
     match /maintenances/{maintenanceId} {
-      allow read: if isAdmin() ||
-        isResponsibleIn(resource.data) ||
-        canOperateLinkedVehicle(resource.data);
+      allow read: if isAdmin() || isResponsibleIn(resource.data) || canOperateLinkedVehicle(resource.data);
+      allow create: if request.resource.data.keys().hasOnly([
+        "vehicleId", "vehiclePlate", "vehicleModel", "storeId", "responsibleUserId", "responsibleUserName",
+        "date", "odometerKm", "cost", "type", "workshopName", "notes", "status", "endKm", "endDate", "lastAuditId"
+      ]) && canOperateLinkedVehicle(request.resource.data) && matchesLinkedVehicleStore(request.resource.data) &&
+        request.resource.data.responsibleUserId == request.auth.uid && validMaintenance(request.resource.data) &&
+        request.resource.data.status == "em_andamento" && linkedVehicleData(request.resource.data).status == "disponivel" &&
+        request.resource.data.odometerKm >= linkedVehicleKm(request.resource.data) &&
+        maintenanceLockMatches(maintenanceId, request.resource.data) && hasAudit("maintenances", maintenanceId, null, request.resource.data);
+      allow update: if validMaintenance(request.resource.data) && preservesRecordVehicleStore() &&
+        (resource.data.status != "em_andamento" || matchesLinkedVehicleStore(request.resource.data)) &&
+        maintenanceLockMatches(maintenanceId, request.resource.data) &&
+        hasAudit("maintenances", maintenanceId, resource.data, request.resource.data) &&
+        ((isAdmin() && maintenanceAdminCorrectionAllowed() && request.resource.data.status == resource.data.status) ||
+          (maintenanceCompletionUpdateOnly() && resource.data.status == "em_andamento" && request.resource.data.status == "concluida" &&
+           (isResponsibleIn(resource.data) || canOperateLinkedVehicle(resource.data))));
+      allow delete: if isAdmin() && hasAudit("maintenances", maintenanceId, resource.data, null) &&
+        (resource.data.status != "em_andamento" ||
+          getAfter(/databases/$(database)/documents/vehicles/$(resource.data.vehicleId)).data.get("activeMaintenanceId", null) != maintenanceId);
+    }
 
-      allow create: if isAdmin() || (
-        isResponsibleIn(request.resource.data) &&
-        canOperateLinkedVehicle(request.resource.data) &&
-        matchesLinkedVehicleStore(request.resource.data)
-      );
-
-      allow update: if
-        (
-          isAdmin() &&
-          maintenanceAdminCorrectionAllowed()
-        ) || (
-          maintenanceCompletionUpdateOnly() &&
-          (
-            isResponsibleIn(resource.data) ||
-            canOperateLinkedVehicle(resource.data)
-          )
-        );
-
-      allow delete: if isAdmin();
+    match /auditLogs/{eventId} {
+      allow read: if isAdmin();
+      allow create: if isAppUser() && request.resource.data.keys().hasOnly([
+        "targetCollection", "targetId", "action", "actorId", "actorName", "occurredAt", "before", "after"
+      ]) && request.resource.data.actorId == request.auth.uid &&
+        request.resource.data.actorName == currentUserData().name && request.resource.data.occurredAt == request.time &&
+        request.resource.data.targetCollection in ["routes", "fuelings", "maintenances", "users", "monthlySummaries"] &&
+        (!(request.resource.data.targetCollection in ["users", "monthlySummaries"]) || isAdmin()) &&
+        hasNonEmptyString(request.resource.data.targetId) && hasNonEmptyString(request.resource.data.action) &&
+        (request.resource.data.after == null ?
+          (isAdmin() && eventId == request.resource.data.targetCollection + "_" + request.resource.data.targetId + "_delete" &&
+            !existsAfter(/databases/$(database)/documents/$(request.resource.data.targetCollection)/$(request.resource.data.targetId)) &&
+            request.resource.data.before == get(/databases/$(database)/documents/$(request.resource.data.targetCollection)/$(request.resource.data.targetId)).data) :
+          request.resource.data.after.lastAuditId == eventId && getAfter(/databases/$(database)/documents/$(request.resource.data.targetCollection)/$(request.resource.data.targetId)).data == request.resource.data.after);
+      allow update, delete: if false;
     }
 
     // ============================
     // MONTHLY SUMMARIES
-    // ============================
+    // monthlySummaries/{YYYY-MM}: summary of latest immutable revision, author, reason, revision pointer and audit id.
+    // monthlySummaries/{YYYY-MM}/versions/{autoId}: immutable report snapshot, revision, reason, author and server date.
+    // Legacy summaries without revision remain readable and receive their first saved snapshot on update.
+    function validMonthlyNumber(value) {
+      return value is number && value >= 0 && value <= 1000000000000;
+    }
+    function validClosingMonth(id) {
+      return id.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+    function validReason(reason) {
+      return reason is string && reason.size() >= 3 && reason.size() <= 300;
+    }
+    function validMonthlySummary(data, id) {
+      return validClosingMonth(id) && data.monthKey == id &&
+        data.keys().hasOnly([
+          "monthKey", "year", "month", "periodStart", "periodEnd", "totalKmRodado",
+          "totalLitros", "totalCombustivel", "totalManutencao", "totalCusto",
+          "kmMedioPorVeiculo", "costPerKm", "kmPorLitro", "avgFuelTicket", "avgMaintenanceTicket",
+          "vehiclesWithMovement", "activeVehicles", "routesCount", "finishedRoutesCount",
+          "cancelledRoutesCount", "refuelsCount", "maintenancesCount", "responsiblesCount", "driversCount",
+          "topVehicle", "topResponsible", "revision", "versionId", "versionReason", "updatedById",
+          "updatedByName", "createdAt", "lastAuditId"
+        ]) &&
+        data.year is int && data.year >= 2000 && data.year <= 2200 &&
+        data.month is int && data.month >= 1 && data.month <= 12 &&
+        data.periodStart is string && data.periodStart.size() == 10 &&
+        data.periodEnd is string && data.periodEnd.size() == 10 &&
+        validMonthlyNumber(data.totalKmRodado) && validMonthlyNumber(data.totalLitros) &&
+        validMonthlyNumber(data.totalCombustivel) && validMonthlyNumber(data.totalManutencao) &&
+        validMonthlyNumber(data.totalCusto) && data.totalCusto == data.totalCombustivel + data.totalManutencao &&
+        validMonthlyNumber(data.kmMedioPorVeiculo) && validMonthlyNumber(data.costPerKm) &&
+        validMonthlyNumber(data.kmPorLitro) && validMonthlyNumber(data.avgFuelTicket) &&
+        validMonthlyNumber(data.avgMaintenanceTicket) && validMonthlyNumber(data.vehiclesWithMovement) &&
+        validMonthlyNumber(data.activeVehicles) && validMonthlyNumber(data.routesCount) &&
+        validMonthlyNumber(data.finishedRoutesCount) && validMonthlyNumber(data.cancelledRoutesCount) &&
+        validMonthlyNumber(data.refuelsCount) && validMonthlyNumber(data.maintenancesCount) &&
+        validMonthlyNumber(data.responsiblesCount) && validMonthlyNumber(data.driversCount) &&
+        (data.topVehicle == null || (data.topVehicle is string && data.topVehicle.size() <= 250)) &&
+        (data.topResponsible == null || (data.topResponsible is string && data.topResponsible.size() <= 250)) &&
+        data.revision is int && data.revision > 0 && data.revision <= 1000000 &&
+        data.versionId is string && data.versionId.size() > 0 && data.versionId.size() <= 100 &&
+        data.lastAuditId is string && data.lastAuditId.size() > 0 && data.lastAuditId.size() <= 100 &&
+        validReason(data.versionReason) && data.updatedById == request.auth.uid &&
+        data.updatedByName == currentUserData().name && data.createdAt == request.time;
+    }
+    function validClosingVersion(data, summaryId) {
+      return validClosingMonth(summaryId) && data.keys().hasOnly([
+        "monthKey", "revision", "reason", "actorId", "actorName", "createdAt", "analyticsJson"
+      ]) && data.monthKey == summaryId && data.revision is int && data.revision > 0 && data.revision <= 1000000 &&
+        validReason(data.reason) && data.actorId == request.auth.uid && data.actorName == currentUserData().name &&
+        data.createdAt == request.time && data.analyticsJson is string &&
+        data.analyticsJson.size() > 0 && data.analyticsJson.size() <= 700000;
+    }
+    function hasNewClosingVersion(summaryId, data) {
+      let versionPath = /databases/$(database)/documents/monthlySummaries/$(summaryId)/versions/$(data.versionId);
+      let version = getAfter(versionPath).data;
+      return !exists(versionPath) && validClosingVersion(version, summaryId) &&
+        version.revision == data.revision && version.reason == data.versionReason;
+    }
     match /monthlySummaries/{summaryId} {
-      allow read: if isAppUser();
-      allow create, update, delete: if isAdmin();
+      allow read: if isAdmin();
+      allow create: if isAdmin() && validMonthlySummary(request.resource.data, summaryId) &&
+        request.resource.data.revision == 1 && hasNewClosingVersion(summaryId, request.resource.data) &&
+        hasAudit("monthlySummaries", summaryId, null, request.resource.data);
+      allow update: if isAdmin() && validMonthlySummary(request.resource.data, summaryId) &&
+        request.resource.data.revision == resource.data.get("revision", 0) + 1 &&
+        hasNewClosingVersion(summaryId, request.resource.data) &&
+        hasAudit("monthlySummaries", summaryId, resource.data, request.resource.data);
+      allow delete: if false;
+      match /versions/{versionId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin() && validClosingVersion(request.resource.data, summaryId) &&
+          getAfter(/databases/$(database)/documents/monthlySummaries/$(summaryId)).data.versionId == versionId &&
+          getAfter(/databases/$(database)/documents/monthlySummaries/$(summaryId)).data.revision == request.resource.data.revision &&
+          getAfter(/databases/$(database)/documents/monthlySummaries/$(summaryId)).data.createdAt == request.time;
+        allow update, delete: if false;
+      }
     }
   }
 }

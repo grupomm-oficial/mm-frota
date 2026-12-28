@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { db } from "@/lib/firebase";
+import { getRouteReferenceDate } from "@/lib/reporting";
 import {
   doc as fsDoc,
   getDoc,
@@ -503,7 +504,7 @@ export default function VehicleDetailsPage() {
           };
         });
 
-        rList.sort((a, b) => (b.startAt || "").localeCompare(a.startAt || ""));
+        rList.sort((a, b) => (getRouteReferenceDate(b) || "").localeCompare(getRouteReferenceDate(a) || ""));
         setRoutes(rList);
       } catch (error) {
         console.error("[VEÍCULO] Erro ao carregar rotas:", error);
@@ -543,7 +544,7 @@ export default function VehicleDetailsPage() {
 
   const filteredRoutes = useMemo(() => {
     if (!startDate && !endDate) return routes;
-    return routes.filter((r) => isWithinRange(r.startAt || r.endAt || null));
+    return routes.filter((r) => isWithinRange(getRouteReferenceDate(r)));
   }, [routes, isWithinRange, startDate, endDate]);
 
   // ===== Métricas do PERÍODO =====
@@ -1027,7 +1028,7 @@ export default function VehicleDetailsPage() {
     });
 
     return values.length ? Math.max(...values) : null;
-  }, [fuelings, maintenances, routes, vehicle?.currentKm]);
+  }, [fuelings, maintenances, routes, vehicle]);
   const divergenceItems = useMemo(() => {
     const items: string[] = [];
     const hasOpenRoute = routes.some((route) => route.status === "em_andamento");
@@ -1087,7 +1088,7 @@ export default function VehicleDetailsPage() {
       })),
       ...routes.map((route) => ({
         id: `route-${route.id}`,
-        date: route.endAt || route.startAt || route.canceledAt || null,
+        date: getRouteReferenceDate(route),
         type: "Rota",
         title: route.driverName,
         subtitle: `${route.origem || "-"} -> ${route.destino || "-"} • ${
@@ -2015,7 +2016,7 @@ export default function VehicleDetailsPage() {
                     <p className="text-slate-500 dark:text-slate-400">Ultima movimentacao</p>
                     <div className="mt-2 space-y-1 text-sm text-slate-900 dark:text-white">
                       <p>
-                        Rota: {latestRoute ? formatDateTime(latestRoute.endAt || latestRoute.startAt) : "-"}
+                        Rota: {latestRoute ? formatDateTime(getRouteReferenceDate(latestRoute)) : "-"}
                       </p>
                       <p>
                         Abastecimento: {latestFueling ? formatDateTime(latestFueling.date) : "-"}

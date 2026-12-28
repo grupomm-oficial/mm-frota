@@ -125,7 +125,13 @@ export async function getRecordDocsForUserByVehicles(
     return snapshot.docs;
   }
 
-  return getDocsForVehicleIds(db, collectionName, vehicleIds);
+  // The rules also authorize a user's own historical entries after a vehicle
+  // is reassigned. Query both scopes independently and deduplicate by ID.
+  const [vehicleDocs, ownDocs] = await Promise.all([
+    getDocsForVehicleIds(db, collectionName, vehicleIds),
+    getDocs(query(collection(db, collectionName), where("responsibleUserId", "==", user.id))).then((snapshot) => snapshot.docs),
+  ]);
+  return mergeDocs([vehicleDocs, ownDocs]);
 }
 
 export async function getDriverDocsForUserByStores(

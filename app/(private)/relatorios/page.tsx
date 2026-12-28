@@ -4,12 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
+import { saveMonthlyClosing } from "@/lib/monthly-closing";
 import {
   collection,
-  doc,
   getDocs,
-  serverTimestamp,
-  setDoc,
 } from "firebase/firestore";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -67,6 +65,7 @@ import {
 
 interface MonthlySummary {
   id: string;
+  revision: number;
   monthKey: string;
   year: number;
   month: number;
@@ -310,6 +309,7 @@ export default function RelatoriosPage() {
     []
   );
   const [vehicles, setVehicles] = useState<ReportVehicleRecord[]>([]);
+  const [closingReason, setClosingReason] = useState("");
   const [monthlySummaries, setMonthlySummaries] = useState<MonthlySummary[]>(
     []
   );
@@ -330,10 +330,11 @@ export default function RelatoriosPage() {
     }
   }, [user, router]);
 
-  useEffect(() => {
+  function changeReferenceMonth(value: string) {
+    setReferenceMonthKey(value);
     setErrorMsg("");
     setSuccessMsg("");
-  }, [referenceMonthKey]);
+  }
 
   useEffect(() => {
     async function loadData() {
@@ -521,6 +522,7 @@ export default function RelatoriosPage() {
 
               return {
                 id: docItem.id,
+                revision: Number(data.revision ?? 0),
                 monthKey: data.monthKey ?? docItem.id,
                 year: Number(data.year ?? 0),
                 month: Number(data.month ?? 0),
@@ -622,117 +624,24 @@ export default function RelatoriosPage() {
   if (!user) return null;
 
   async function handleCloseSelectedMonth() {
-    if (!user) return;
-
+    if (!user || !isAdmin || closingMonth) return;
     try {
       setClosingMonth(true);
       setErrorMsg("");
       setSuccessMsg("");
-
-      const hasAnyData =
-        analytics.filteredRoutes.length > 0 ||
-        analytics.filteredRefuels.length > 0 ||
-        analytics.filteredMaintenances.length > 0;
-
-      if (!hasAnyData) {
-        setErrorMsg(
-          "Não há dados registrados no mês selecionado para gerar o fechamento."
-        );
-        return;
-      }
-
-      const [yearStr, monthStr] = referenceMonthKey.split("-");
-      const year = Number(yearStr);
-      const month = Number(monthStr);
-
-      const payload = {
-        monthKey: referenceMonthKey,
-        year,
-        month,
-        periodStart: monthBounds.startDate,
-        periodEnd: monthBounds.endDate,
-        totalKmRodado: analytics.overview.totalKm,
-        totalLitros: analytics.overview.totalLiters,
-        totalCombustivel: analytics.overview.totalFuelCost,
-        totalManutencao: analytics.overview.totalMaintenanceCost,
-        totalCusto: analytics.overview.totalCost,
-        kmMedioPorVeiculo:
-          analytics.overview.vehiclesWithMovement > 0
-            ? analytics.overview.totalKm /
-              analytics.overview.vehiclesWithMovement
-            : 0,
-        costPerKm: analytics.overview.costPerKm,
-        kmPorLitro: analytics.overview.kmPerLiter,
-        avgFuelTicket: analytics.overview.avgFuelTicket,
-        avgMaintenanceTicket: analytics.overview.avgMaintenanceTicket,
-        vehiclesWithMovement: analytics.overview.vehiclesWithMovement,
-        activeVehicles: analytics.overview.activeVehicles,
-        routesCount: analytics.overview.totalRoutes,
-        finishedRoutesCount: analytics.overview.finishedRoutes,
-        cancelledRoutesCount: analytics.overview.cancelledRoutes,
-        refuelsCount: analytics.overview.refuelsCount,
-        maintenancesCount: analytics.overview.maintenancesCount,
-        responsiblesCount: analytics.overview.responsiblesCount,
-        driversCount: analytics.overview.driversCount,
-        topVehicle:
-          topVehicleRows.find((item) => item.totalCost > 0 || item.km > 0)
-            ?.vehicleLabel ?? null,
-        topResponsible: topResponsibleRows[0]?.responsibleName ?? null,
-        updatedById: user.id,
-        updatedByName: user.name,
-        createdAt: serverTimestamp(),
-      };
-
-      await setDoc(doc(db, "monthlySummaries", referenceMonthKey), payload);
-
-      const localSummary: MonthlySummary = {
-        id: referenceMonthKey,
-        monthKey: referenceMonthKey,
-        year,
-        month,
-        totalKmRodado: analytics.overview.totalKm,
-        totalLitros: analytics.overview.totalLiters,
-        totalCombustivel: analytics.overview.totalFuelCost,
-        totalManutencao: analytics.overview.totalMaintenanceCost,
-        totalCusto: analytics.overview.totalCost,
-        kmMedioPorVeiculo:
-          analytics.overview.vehiclesWithMovement > 0
-            ? analytics.overview.totalKm /
-              analytics.overview.vehiclesWithMovement
-            : 0,
-        costPerKm: analytics.overview.costPerKm,
-        kmPorLitro: analytics.overview.kmPerLiter,
-        routesCount: analytics.overview.totalRoutes,
-        refuelsCount: analytics.overview.refuelsCount,
-        maintenancesCount: analytics.overview.maintenancesCount,
-        activeVehicles: analytics.overview.activeVehicles,
-        responsiblesCount: analytics.overview.responsiblesCount,
-        driversCount: analytics.overview.driversCount,
-        createdAt: new Date().toISOString(),
-      };
-
-      setMonthlySummaries((current) => {
-        const next = current.filter(
-          (summary) => summary.monthKey !== referenceMonthKey
-        );
-        next.unshift(localSummary);
-        return next.sort((a, b) => b.monthKey.localeCompare(a.monthKey));
-      });
-
-      setSuccessMsg(
-        selectedSummary
-          ? `Fechamento de ${formatMonthLabel(referenceMonthKey)} atualizado com sucesso.`
-          : `Fechamento de ${formatMonthLabel(referenceMonthKey)} gerado com sucesso.`
-      );
+      const reason = selectedSummary ? closingReason : "Fechamento inicial";
+      const saved = await saveMonthlyClosing(db, user, referenceMonthKey, analytics, selectedSummary?.revision ?? 0, reason);
+      const localSummary: MonthlySummary = { ...saved, id: referenceMonthKey };
+      setMonthlySummaries((current) => [localSummary, ...current.filter((summary) => summary.monthKey !== referenceMonthKey)].sort((a,b) => b.monthKey.localeCompare(a.monthKey)));
+      setClosingReason("");
+      setSuccessMsg("Fechamento salvo na versão " + saved.revision + ". As versões anteriores foram preservadas.");
     } catch (error) {
-      console.error("Erro ao gerar fechamento mensal:", error);
-      setErrorMsg(
-        "Não foi possível concluir o fechamento do mês selecionado. Tente novamente."
-      );
+      setErrorMsg(error instanceof Error ? error.message : "Não foi possível salvar o fechamento.");
     } finally {
       setClosingMonth(false);
     }
   }
+
 
   return (
     <div className="app-page" data-report-page>
@@ -758,7 +667,7 @@ export default function RelatoriosPage() {
             </span>
             {selectedSummary ? (
               <span className="app-chip border-emerald-400/25 bg-emerald-500/10 text-emerald-200 dark:text-emerald-200">
-                Fechamento salvo neste mes
+                {selectedSummary.revision > 0 ? "Versão " + selectedSummary.revision + " salva" : "Fechamento legado"}
               </span>
             ) : null}
           </>
@@ -788,7 +697,7 @@ export default function RelatoriosPage() {
                 <Input
                   type="month"
                   value={referenceMonthKey}
-                  onChange={(event) => setReferenceMonthKey(event.target.value)}
+                  onChange={(event) => changeReferenceMonth(event.target.value)}
                   className="app-field h-11"
                 />
               </div>
@@ -796,7 +705,7 @@ export default function RelatoriosPage() {
                 type="button"
                 variant="outline"
                 className="border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
-                onClick={() => setReferenceMonthKey(getCurrentMonthKey())}
+                onClick={() => changeReferenceMonth(getCurrentMonthKey())}
               >
                 Mes atual
               </Button>
@@ -804,18 +713,25 @@ export default function RelatoriosPage() {
                 <Button
                   type="button"
                   onClick={handleCloseSelectedMonth}
-                  disabled={closingMonth}
+                  disabled={closingMonth || Boolean(selectedSummary && closingReason.trim().length < 3)}
                 >
                   <FileText className="h-4 w-4" />
                   {closingMonth
                     ? "Fechando..."
                     : selectedSummary
-                    ? "Atualizar fechamento"
+                    ? "Salvar nova versão"
                     : "Fechar mes"}
                 </Button>
               ) : null}
             </div>
 
+            {isAdmin && selectedSummary && (
+              <div className="space-y-1">
+                <label htmlFor="closing-reason" className="text-sm font-medium">Motivo da nova versão</label>
+                <Input id="closing-reason" value={closingReason} maxLength={300} onChange={(event) => setClosingReason(event.target.value)} placeholder="Ex.: lançamento recebido posteriormente" />
+                <p className="text-xs text-muted-foreground">A versão anterior permanece disponível no histórico.</p>
+              </div>
+            )}
             <div className="grid gap-3 md:grid-cols-3">
               <div className="app-inline-stat p-3">
                 <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
@@ -1538,7 +1454,7 @@ export default function RelatoriosPage() {
                           className={reportTableRowClass}
                         >
                           <td className="py-3 pr-4 font-medium text-slate-950 dark:text-white">
-                            {formatMonthLabel(summary.monthKey)}
+                            {formatMonthLabel(summary.monthKey)} <span className="text-xs text-muted-foreground">{summary.revision ? "· v" + summary.revision : "· legado"}</span>
                           </td>
                           <td className="py-3 px-4 text-amber-300">
                             {formatCurrency(

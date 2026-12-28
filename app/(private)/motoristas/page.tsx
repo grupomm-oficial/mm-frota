@@ -317,6 +317,7 @@ export default function MotoristasPage() {
         responsibleUserId,
         responsibleUserName,
         active: true,
+        operationsVersion: 1, activeRouteId: null,
       });
 
       setDrivers((prev) => [

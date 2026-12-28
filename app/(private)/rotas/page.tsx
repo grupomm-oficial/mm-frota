@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState, Fragment } from "react";
 import { db } from "@/lib/firebase";
+import { getMonthKeyFromIso, getRouteReferenceDate } from "@/lib/reporting";
+import { startRoute, closeRoute, correctFleetRecord, deleteFleetRecord, updateRouteNotes, fleetErrorMessage } from "@/lib/fleet-operations";
 import {
   collection,
   getDocs,
@@ -9,14 +11,16 @@ import {
   where,
   orderBy,
   limit as queryLimit,
-  updateDoc,
-  doc,
-  writeBatch,
 } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FleetEntryForm } from "@/components/fleet/FleetEntryForm";
+import { RouteStartForm } from "@/components/fleet/RouteStartForm";
+import { RouteOriginField } from "@/components/ui/route-origin-field";
+import { isRouteOrigin } from "@/lib/route-origins";
+import { useOperationDialogs } from "@/components/ui/operation-dialogs";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBanner } from "@/components/layout/StatusBanner";
@@ -85,6 +89,8 @@ interface Vehicle {
 }
 
 interface Driver {
+  active: boolean;
+  activeRouteId: string | null;
   id: string;
   name: string;
   storeId: string;
@@ -154,6 +160,8 @@ function parseDriver(id: string, value: unknown): Driver {
   const data = toFirestoreRecord(value);
 
   return {
+    active: data.active === true,
+    activeRouteId: getOptionalStringValue(data.activeRouteId),
     id,
     name: getStringValue(data.name),
     storeId: getStringValue(data.storeId),
@@ -223,31 +231,8 @@ function parseMaintenanceLock(value: unknown): MaintenanceLock {
   };
 }
 
-function getVehicleStatusLabel(status?: Vehicle["status"]) {
-  if (status === "em_rota") return "Em rota";
-  if (status === "manutencao") return "Em manutencao";
-  return "Disponivel";
-}
-
-function getResponsibleCoverageCount(
-  vehicle?: Pick<Vehicle, "responsibleUserId" | "responsibleUserIds"> | null
-) {
-  if (!vehicle) return 0;
-  if (vehicle.responsibleUserIds?.length) return vehicle.responsibleUserIds.length;
-  return vehicle.responsibleUserId ? 1 : 0;
-}
-
-function getMonthKeyFromIso(iso?: string | null): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
-}
-
 function getRouteReferenceIso(route: RouteItem): string {
-  return route.finishedAt || route.endAt || route.startAt || route.createdAt || "";
+  return getRouteReferenceDate(route) || route.createdAt || "";
 }
 
 function formatRouteDateTime(value?: string | null) {
@@ -290,6 +275,7 @@ function normalizeScopeValue(value?: string | null) {
 export default function RotasPage() {
   const { user } = useAuth();
   const router = useRouter();
+  const { confirm, showSuccess, operationDialogs } = useOperationDialogs();
   const pathname = usePathname();
   const isHistoryPage = pathname.startsWith("/rotas/realizadas");
 
@@ -470,7 +456,7 @@ export default function RotasPage() {
 
         if (!isAdmin) {
           const allowedVehicleIds = new Set(vList.map((v) => v.id));
-          rList = rList.filter((r) => allowedVehicleIds.has(r.vehicleId));
+          rList = rList.filter((r) => r.responsibleUserId === user.id || allowedVehicleIds.has(r.vehicleId));
         }
 
         let maintenanceList = maintenanceDocs.map((snapshot) =>
@@ -509,13 +495,12 @@ export default function RotasPage() {
     setSuccessMsg("");
   }
 
-  useEffect(() => {
-    if (!selectedVehicleId) return;
-    const v = vehicles.find((v) => v.id === selectedVehicleId);
-    if (v && v.currentKm != null) {
-      setStartKmInput(String(v.currentKm));
-    }
-  }, [selectedVehicleId, vehicles]);
+  function selectVehicle(id: string) {
+    setSelectedVehicleId(id);
+    setSelectedDriverId("");
+    const vehicle = vehicles.find((item) => item.id === id);
+    setStartKmInput(vehicle?.currentKm != null ? String(vehicle.currentKm) : "");
+  }
 
   const rotasEmAndamento = useMemo(
     () => routes.filter((r) => r.status === "em_andamento"),
@@ -648,8 +633,6 @@ export default function RotasPage() {
   const userCanManageRoute = (route: RouteItem) => {
     if (!user) return false;
     if (user.role === "admin") return true;
-    if (route.responsibleUserId === user.id) return true;
-
     const vehicle = vehicles.find((v) => v.id === route.vehicleId);
     if (!vehicle) return false;
 
@@ -673,7 +656,7 @@ export default function RotasPage() {
         }
 
         if (historyMonth) {
-          const refDate = r.endAt || r.startAt || null;
+          const refDate = getRouteReferenceDate(r);
           const key = getMonthKeyFromIso(refDate);
           if (key !== historyMonth) return false;
         }
@@ -740,11 +723,6 @@ export default function RotasPage() {
     [vehicles, selectedVehicleId]
   );
 
-  const selectedDriver = useMemo(
-    () => drivers.find((driver) => driver.id === selectedDriverId) ?? null,
-    [drivers, selectedDriverId]
-  );
-
   const availableVehiclesForRoute = useMemo(
     () =>
       vehicles.filter(
@@ -767,7 +745,7 @@ export default function RotasPage() {
   const availableDriversForRoute = useMemo(
     () =>
       drivers
-        .filter((driver) => !busyDriverIds.has(driver.id))
+        .filter((driver) => driver.active && !driver.activeRouteId && !busyDriverIds.has(driver.id))
         .filter((driver) =>
           selectedVehicle?.storeId
             ? normalizeScopeValue(driver.storeId) === normalizeScopeValue(selectedVehicle.storeId)
@@ -782,23 +760,21 @@ export default function RotasPage() {
 
     const sameStoreDrivers = drivers.filter(
       (driver) =>
-        !editingRoute.storeId ||
+        driver.id === editingRoute.driverId || !editingRoute.storeId ||
         normalizeScopeValue(driver.storeId) === normalizeScopeValue(editingRoute.storeId)
     );
 
-    return sameStoreDrivers.length > 0 ? sameStoreDrivers : drivers;
-  }, [drivers, editingRoute]);
-
-  useEffect(() => {
-    if (!selectedDriverId) return;
-    if (availableDriversForRoute.some((driver) => driver.id === selectedDriverId)) return;
-    setSelectedDriverId("");
-  }, [availableDriversForRoute, selectedDriverId]);
+    const candidates = editingRoute.status === "em_andamento"
+      ? sameStoreDrivers.filter((driver) => driver.id === editingRoute.driverId || (driver.active && !driver.activeRouteId && !busyDriverIds.has(driver.id)))
+      : sameStoreDrivers;
+    return candidates;
+  }, [drivers, editingRoute, busyDriverIds]);
 
   if (!user) return null;
 
   async function handleCriarRota(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     if (!user) return;
 
     try {
@@ -840,7 +816,7 @@ export default function RotasPage() {
       }
 
       const driver = drivers.find((d) => d.id === selectedDriverId);
-      if (!driver) {
+      if (!driver || !driver.active || driver.activeRouteId) {
         setErrorMsg("Motorista inválido.");
         return;
       }
@@ -877,7 +853,11 @@ export default function RotasPage() {
       }
 
       const nowIso = new Date().toISOString();
-      const nextOrigem = origem.trim() || null;
+      if (!isRouteOrigin(origem)) {
+        setErrorMsg("Selecione a origem: Entrega, Cobrança, Venda, Mídia ou Outros.");
+        return;
+      }
+      const nextOrigem = origem;
       const nextDestino = destino.trim() || null;
 
       const newRouteData = {
@@ -903,24 +883,12 @@ export default function RotasPage() {
         createdByName: user.name,
       };
 
-      const docRef = doc(collection(db, "routes"));
-      const batch = writeBatch(db);
+      const created = await startRoute(db, user, newRouteData);
 
-      batch.set(docRef, newRouteData);
-
-      batch.update(doc(db, "vehicles", vehicle.id), {
-        status: "em_rota",
-        currentKm: startKmNumber,
-      });
-
-      await batch.commit();
-
-      const routeForState: RouteItem = {
-        id: docRef.id,
-        ...newRouteData,
-      };
+      const routeForState = parseRouteItem(created.id, created);
 
       setRoutes((prev) => [routeForState, ...prev]);
+      setDrivers((prev) => prev.map((d) => d.id === routeForState.driverId ? { ...d, activeRouteId: routeForState.id } : d));
 
       setVehicles((prev) =>
         prev.map((v) =>
@@ -933,9 +901,15 @@ export default function RotasPage() {
       resetForm();
       setFormOpen(false);
       setSuccessMsg("Rota iniciada com sucesso.");
+      showSuccess({ title: "Rota iniciada!", description: "A saída foi registrada e o veículo está em rota.", details: [
+        { label: "Veículo", value: vehicle.plate + " · " + vehicle.model },
+        { label: "Motorista", value: driver.name }, { label: "Origem", value: nextOrigem },
+        { label: "Destino", value: nextDestino || "Não informado" },
+        { label: "KM inicial", value: startKmNumber.toLocaleString("pt-BR") + " km" },
+      ] });
     } catch (error) {
       console.error("Erro ao iniciar rota:", error);
-      setErrorMsg("Erro ao iniciar rota. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao iniciar rota. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -955,6 +929,7 @@ export default function RotasPage() {
 
   async function handleFinalizarRota(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     if (!finishingRoute || !user) return;
 
     if (!userCanManageRoute(finishingRoute)) {
@@ -990,28 +965,10 @@ export default function RotasPage() {
       const nextDestino = endDestinoInput.trim() || null;
       const nextObs = obsInput.trim() || null;
 
-      const finishBatch = writeBatch(db);
-
-      finishBatch.update(doc(db, "routes", finishingRoute.id), {
-        endKm: endKmNumber,
-        endAt: nowIso,
-        distanceKm: distance,
-        status: "finalizada",
-        destino: nextDestino,
-        observacoes: nextObs,
-        finishedAt: nowIso,
-        finishedById: user.id,
-        finishedByName: user.name,
+      await closeRoute(db, user, finishingRoute.id, {
+        status: "finalizada", endKm: endKmNumber, destino: nextDestino, observacoes: nextObs,
       });
-
-      if (finishingRoute.vehicleId) {
-        finishBatch.update(doc(db, "vehicles", finishingRoute.vehicleId), {
-          currentKm: endKmNumber,
-          status: "disponivel",
-        });
-      }
-
-      await finishBatch.commit();
+      setDrivers((prev) => prev.map((d) => d.activeRouteId === finishingRoute.id ? { ...d, activeRouteId: null } : d));
 
       if (finishingRoute.vehicleId) {
         setVehicles((prev) =>
@@ -1043,13 +1000,18 @@ export default function RotasPage() {
       );
 
       setSuccessMsg("Rota finalizada com sucesso!");
+      showSuccess({ title: "Rota concluída!", description: "O veículo está disponível para uma nova saída. A rota já está no histórico.", details: [
+        { label: "Veículo", value: finishingRoute.vehiclePlate }, { label: "Motorista", value: finishingRoute.driverName },
+        { label: "Distância percorrida", value: distance.toLocaleString("pt-BR") + " km" },
+        { label: "KM final", value: endKmNumber.toLocaleString("pt-BR") + " km" },
+      ], action: { label: "Ver histórico", onClick: () => router.push("/rotas/realizadas") } });
       setFinishingRoute(null);
       setEndKmInput("");
       setEndDestinoInput("");
       setObsInput("");
     } catch (error) {
       console.error("Erro ao finalizar rota:", error);
-      setErrorMsg("Erro ao finalizar rota. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao finalizar rota. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -1067,6 +1029,7 @@ export default function RotasPage() {
 
   async function handleConfirmarCancelamento(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     if (!cancelingRoute || !user) return;
 
     if (!userCanManageRoute(cancelingRoute)) {
@@ -1089,30 +1052,16 @@ export default function RotasPage() {
 
       const nowIso = new Date().toISOString();
 
-      const cancelBatch = writeBatch(db);
-
-      cancelBatch.update(doc(db, "routes", cancelingRoute.id), {
-        status: "cancelada" as RouteStatus,
-        canceledAt: nowIso,
-        canceledById: user.id,
-        canceledByName: user.name,
-        cancelReason: nextCancelReason,
+      const preservedKm = await closeRoute(db, user, cancelingRoute.id, {
+        status: "cancelada", cancelReason: nextCancelReason,
       });
-
-      if (cancelingRoute.vehicleId) {
-        cancelBatch.update(doc(db, "vehicles", cancelingRoute.vehicleId), {
-          status: "disponivel",
-          currentKm: cancelingRoute.startKm,
-        });
-      }
-
-      await cancelBatch.commit();
+      setDrivers((prev) => prev.map((d) => d.activeRouteId === cancelingRoute.id ? { ...d, activeRouteId: null } : d));
 
       if (cancelingRoute.vehicleId) {
         setVehicles((prev) =>
           prev.map((v) =>
             v.id === cancelingRoute.vehicleId
-              ? { ...v, status: "disponivel", currentKm: cancelingRoute.startKm }
+              ? { ...v, status: "disponivel", currentKm: preservedKm }
               : v
           )
         );
@@ -1134,11 +1083,14 @@ export default function RotasPage() {
       );
 
       setSuccessMsg("Rota cancelada com sucesso!");
+      showSuccess({ title: "Cancelamento registrado", description: "O motivo foi salvo no histórico e o veículo está disponível.", details: [
+        { label: "Veículo", value: cancelingRoute.vehiclePlate }, { label: "Motivo", value: nextCancelReason },
+      ] });
       setCancelingRoute(null);
       setCancelReasonInput("");
     } catch (error) {
       console.error("Erro ao cancelar rota:", error);
-      setErrorMsg("Erro ao cancelar rota. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao cancelar rota. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -1158,17 +1110,9 @@ export default function RotasPage() {
 
     try {
       setSaving(true);
-      const deleteBatch = writeBatch(db);
-      deleteBatch.delete(doc(db, "routes", route.id));
-
-      if (route.status === "em_andamento" && route.vehicleId) {
-        deleteBatch.update(doc(db, "vehicles", route.vehicleId), {
-          status: "disponivel",
-        });
-      }
-
-      await deleteBatch.commit();
+      await deleteFleetRecord(db, user!, "routes", route.id);
       setRoutes((prev) => prev.filter((r) => r.id !== route.id));
+      setDrivers((prev) => prev.map((d) => d.activeRouteId === route.id ? { ...d, activeRouteId: null } : d));
 
       if (route.status === "em_andamento" && route.vehicleId) {
         setVehicles((prev) =>
@@ -1182,7 +1126,7 @@ export default function RotasPage() {
       setSuccessMsg("Rota excluida com sucesso!");
     } catch (error) {
       console.error("Erro ao excluir rota:", error);
-      setErrorMsg("Erro ao excluir rota. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao excluir rota. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -1202,6 +1146,7 @@ export default function RotasPage() {
 
   async function handleSalvarObs(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     if (!editingObsRouteId || !user) return;
 
     const route = routes.find((r) => r.id === editingObsRouteId);
@@ -1219,7 +1164,7 @@ export default function RotasPage() {
 
       const nowIso = new Date().toISOString();
 
-      await updateDoc(doc(db, "routes", route.id), {
+      await updateRouteNotes(db, user, route.id, route.observacoes ?? null, {
         observacoes: obsDraft || null,
         updatedObsAt: nowIso,
         updatedObsById: user.id,
@@ -1236,18 +1181,21 @@ export default function RotasPage() {
       fecharObsRoute();
     } catch (error) {
       console.error("Erro ao salvar observações:", error);
-      setErrorMsg("Erro ao salvar observações. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao salvar observações. Tente novamente."));
     } finally {
       setSaving(false);
     }
   }
 
   async function handleApagarObs(route: RouteItem) {
+    if (saving) return;
     if (!user || !userCanManageRoute(route)) return;
 
-    const confirmed = window.confirm(
-      "Apagar as observacoes desta rota? Essa acao limpa apenas o campo de observacoes."
-    );
+    const confirmed = await confirm({
+      title: "Apagar observações?", tone: "danger", confirmLabel: "Apagar observações",
+      description: "O texto das observações será removido. Os outros dados da rota serão preservados.",
+      details: [{ label: "Veículo", value: route.vehiclePlate }, { label: "Motorista", value: route.driverName }],
+    });
     if (!confirmed) return;
 
     try {
@@ -1257,7 +1205,7 @@ export default function RotasPage() {
 
       const nowIso = new Date().toISOString();
 
-      await updateDoc(doc(db, "routes", route.id), {
+      await updateRouteNotes(db, user, route.id, route.observacoes ?? null, {
         observacoes: null,
         updatedObsAt: nowIso,
         updatedObsById: user.id,
@@ -1277,7 +1225,7 @@ export default function RotasPage() {
       setSuccessMsg("Observacoes apagadas com sucesso!");
     } catch (error) {
       console.error("Erro ao apagar observacoes:", error);
-      setErrorMsg("Erro ao apagar observacoes. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao apagar observacoes. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -1372,6 +1320,7 @@ export default function RotasPage() {
 
   async function handleSalvarEdicaoRota(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     if (!editingRoute || !user || !isAdmin) return;
 
     try {
@@ -1385,7 +1334,9 @@ export default function RotasPage() {
       }
 
       const routeVehicle = vehicles.find((vehicle) => vehicle.id === editingRoute.vehicleId);
-      const referenceStoreId = routeVehicle?.storeId || editingRoute.storeId || "";
+      const referenceStoreId = editingRoute.status === "em_andamento"
+        ? routeVehicle?.storeId || editingRoute.storeId || ""
+        : editingRoute.storeId || routeVehicle?.storeId || "";
 
       if (!referenceStoreId) {
         setErrorMsg("A rota nao possui uma loja operacional definida para validacao.");
@@ -1397,7 +1348,7 @@ export default function RotasPage() {
         return;
       }
 
-      if (normalizeScopeValue(selectedDriver.storeId) !== normalizeScopeValue(referenceStoreId)) {
+      if ((editingRoute.status === "em_andamento" || selectedDriver.id !== editingRoute.driverId) && normalizeScopeValue(selectedDriver.storeId) !== normalizeScopeValue(referenceStoreId)) {
         setErrorMsg("O motorista precisa pertencer a mesma loja do veiculo da rota.");
         return;
       }
@@ -1475,9 +1426,16 @@ export default function RotasPage() {
         return;
       }
 
-      const confirmed = window.confirm(
-        `Confirmar ajuste administrativo desta rota?\n\nVeiculo: ${editingRoute.vehiclePlate}\nMotorista: ${selectedDriver.name}\nMotivo: ${nextEditReason}`
-      );
+      const confirmed = await confirm({
+        title: "Salvar ajustes da rota?", confirmLabel: "Confirmar ajustes",
+        description: "Confira as alterações. O motivo ficará registrado no histórico de auditoria.",
+        details: [
+          { label: "Veículo", value: editingRoute.vehiclePlate },
+          { label: "Motorista", value: selectedDriver.name },
+          { label: "Origem", value: nextOrigem || "Não informada" },
+          { label: "Motivo do ajuste", value: nextEditReason },
+        ],
+      });
 
       if (!confirmed) {
         return;
@@ -1486,70 +1444,20 @@ export default function RotasPage() {
       setSaving(true);
 
       const nowIso = new Date().toISOString();
-      const routeDocRef = doc(db, "routes", editingRoute.id);
-      const batch = writeBatch(db);
-
-      batch.update(routeDocRef, {
-        driverId: selectedDriver.id,
-        driverName: selectedDriver.name,
-        origem: nextOrigem,
-        destino: nextDestino,
-        startKm: startKmNumber,
-        endKm: endKmNumber,
-        distanceKm: nextDistance,
-        cancelReason: nextCancelReason,
-        observacoes: nextObs,
-        updatedAt: nowIso,
-        updatedById: user.id,
-        updatedByName: user.name,
-        editReason: nextEditReason,
-      });
-
-      let shouldSyncVehicleKm = false;
-      let nextVehicleKm: number | null = null;
-
-      if (editingRoute.vehicleId && routeVehicle) {
-        if (editingRoute.status === "em_andamento") {
-          shouldSyncVehicleKm = true;
-          nextVehicleKm = startKmNumber;
-        } else if (editingRoute.status === "finalizada" && endKmNumber != null) {
-          const referenceIso = getRouteReferenceIso(editingRoute);
-          const hasNewerRouteForVehicle = routes.some(
-            (route) =>
-              route.id !== editingRoute.id &&
-              route.vehicleId === editingRoute.vehicleId &&
-              route.status !== "cancelada" &&
-              getRouteReferenceIso(route) > referenceIso
-          );
-
-          if (!hasNewerRouteForVehicle) {
-            shouldSyncVehicleKm = true;
-            nextVehicleKm = endKmNumber;
-          }
-        } else if (editingRoute.status === "cancelada") {
-          const referenceIso = getRouteReferenceIso(editingRoute);
-          const hasNewerRouteForVehicle = routes.some(
-            (route) =>
-              route.id !== editingRoute.id &&
-              route.vehicleId === editingRoute.vehicleId &&
-              route.status !== "cancelada" &&
-              getRouteReferenceIso(route) > referenceIso
-          );
-
-          if (!hasNewerRouteForVehicle) {
-            shouldSyncVehicleKm = true;
-            nextVehicleKm = startKmNumber;
-          }
-        }
-
-        if (shouldSyncVehicleKm && nextVehicleKm != null) {
-          batch.update(doc(db, "vehicles", editingRoute.vehicleId), {
-            currentKm: nextVehicleKm,
-          });
-        }
+      const nextVehicleKm = await correctFleetRecord(db, user, "routes", editingRoute.id,
+        { ...editingRoute }, {
+          driverId: selectedDriver.id, driverName: selectedDriver.name,
+          origem: nextOrigem, destino: nextDestino, startKm: startKmNumber,
+          endKm: endKmNumber, distanceKm: nextDistance, cancelReason: nextCancelReason,
+          observacoes: nextObs, updatedAt: nowIso, updatedById: user.id,
+          updatedByName: user.name, editReason: nextEditReason,
+        });
+      if (editingRoute.status === "em_andamento" && editingRoute.driverId !== selectedDriver.id) {
+        setDrivers((prev) => prev.map((d) => d.id === selectedDriver.id
+          ? { ...d, activeRouteId: editingRoute.id }
+          : d.activeRouteId === editingRoute.id ? { ...d, activeRouteId: null } : d));
       }
-
-      await batch.commit();
+      const shouldSyncVehicleKm = true;
 
       setRoutes((prev) =>
         prev.map((route) =>
@@ -1588,7 +1496,7 @@ export default function RotasPage() {
       setSuccessMsg("Rota atualizada com sucesso.");
     } catch (error) {
       console.error("Erro ao editar rota:", error);
-      setErrorMsg("Erro ao atualizar rota. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao atualizar rota. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -1773,6 +1681,7 @@ export default function RotasPage() {
 
   return (
     <div className="app-page">
+      {operationDialogs}
       {/* Cabeçalho */}
       <PageHeader
         eyebrow={isHistoryPage ? "Historico operacional" : "Operacao em campo"}
@@ -1988,92 +1897,16 @@ export default function RotasPage() {
                 </span>
               </div>
 
-              <form onSubmit={handleCriarRota} className="space-y-4 p-4 md:p-5">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                      Veículo
-                    </label>
-                    <select
-                      className="app-select"
-                      value={selectedVehicleId}
-                      onChange={(e) => setSelectedVehicleId(e.target.value)}
-                    >
-                      <option value="">Selecione um veículo disponível...</option>
-                      {availableVehiclesForRoute.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.plate} · {v.model} ({v.storeId})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                      Motorista
-                    </label>
-                    <select
-                      className="app-select"
-                      value={selectedDriverId}
-                      onChange={(e) => setSelectedDriverId(e.target.value)}
-                    >
-                      <option value="">Selecione um motorista...</option>
-                  {availableDriversForRoute.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({d.storeId})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <Input
-                    placeholder="Origem (opcional)"
-                    value={origem}
-                    onChange={(e) => setOrigem(e.target.value)}
-                  />
-
-                  <Input
-                    placeholder="Destino (opcional)"
-                    value={destino}
-                    onChange={(e) => setDestino(e.target.value)}
-                  />
-
-                  <Input
-                    placeholder="KM inicial (deixe em branco para usar o KM atual do veículo)"
-                    value={startKmInput}
-                    onChange={(e) => setStartKmInput(e.target.value)}
-                    className="md:col-span-2"
-                  />
-                </div>
-
-                {errorMsg && (
-                  <p className="text-sm text-red-400 font-medium">{errorMsg}</p>
-                )}
-                {successMsg && (
-                  <p className="text-sm text-green-400 font-medium">
-                    {successMsg}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <Button
-                    type="submit"
-                    disabled={saving}
-                  >
-                    {saving ? "Salvando..." : "Iniciar rota"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setFormOpen(false);
-                      resetForm();
-                    }}
-                  >
-                    Fechar formulário
-                  </Button>
-                </div>
-              </form>
+              <RouteStartForm
+            vehicles={availableVehiclesForRoute} drivers={availableDriversForRoute}
+            vehicleId={selectedVehicleId} driverId={selectedDriverId}
+            origin={origem} destination={destino} startKm={startKmInput}
+            onVehicleChange={selectVehicle} onDriverChange={setSelectedDriverId}
+            onOriginChange={setOrigem} onDestinationChange={setDestino}
+            onStartKmChange={setStartKmInput} onSubmit={handleCriarRota}
+            onCancel={() => { setFormOpen(false); resetForm(); setErrorMsg(""); }}
+            saving={saving} error={errorMsg}
+          />
             </Card>
           )}
 
@@ -2344,162 +2177,14 @@ export default function RotasPage() {
       </div>
 
       {/* ÁREA DESTACADA PARA FINALIZAR / CANCELAR ROTA */}
-      {false && (finishingRoute || cancelingRoute) && (
-        <div className="space-y-4">
-          <Card className="p-4 bg-neutral-950 border border-yellow-500/60 shadow-lg shadow-yellow-500/20">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
-              <div>
-                <p className="text-[11px] uppercase tracking-wide text-yellow-400">
-                  Ação crítica de rota
-                </p>
-                <h2 className="text-xl font-bold text-gray-100">
-                  {finishingRoute
-                    ? `Finalizar rota do veículo ${finishingRoute?.vehiclePlate ?? "-"}`
-                    : cancelingRoute
-                    ? `Cancelar rota do veículo ${cancelingRoute?.vehiclePlate ?? "-"}`
-                    : "Gerenciar rota"}
-                </h2>
-                <p className="text-xs text-gray-400 mt-1 max-w-xl">
-                  Revise com atenção o KM final, destino e observações antes de
-                  confirmar. Após finalizada ou cancelada, a rota vai direto para
-                  o histórico e alimenta os relatórios.
-                </p>
-              </div>
-              <div className="flex flex-col items-start md:items-end gap-1 text-xs text-gray-400">
-                <span className="px-2 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-                  Responsável:{" "}
-                  <span className="text-gray-100">{user?.name}</span>
-                </span>
-                {(finishingRoute || cancelingRoute) && (
-                  <span className="px-2 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-                    KM inicial:{" "}
-                    <span className="font-mono text-gray-100">
-                      {(finishingRoute || cancelingRoute)!.startKm} km
-                    </span>
-                  </span>
-                )}
-              </div>
-            </div>
 
-            {finishingRoute && (
-              <form onSubmit={handleFinalizarRota} className="space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <Input
-                    placeholder="KM final"
-                    value={endKmInput}
-                    onChange={(e) => setEndKmInput(e.target.value)}
-                    className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                  />
-                  <Input
-                    placeholder="Destino (pode ajustar aqui)"
-                    value={endDestinoInput}
-                    onChange={(e) => setEndDestinoInput(e.target.value)}
-                    className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1">
-                    Observações da rota (opcional)
-                  </label>
-                  <textarea
-                    placeholder="Ex: Entrega concluída sem ocorrências, veículo retornou direto para a loja..."
-                    value={obsInput}
-                    onChange={(e) => setObsInput(e.target.value)}
-                    className="w-full rounded-md bg-neutral-950 border border-neutral-700 px-3 py-2 text-sm text-gray-100 placeholder:text-gray-500 resize-y min-h-[100px]"
-                  />
-                </div>
-
-                {errorMsg && (
-                  <p className="text-sm text-red-400 font-medium">{errorMsg}</p>
-                )}
-                {successMsg && (
-                  <p className="text-sm text-green-400 font-medium">
-                    {successMsg}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <Button
-                    type="submit"
-                    disabled={saving}
-                    className="bg-green-500 hover:bg-green-400 text-black font-semibold text-sm"
-                  >
-                    {saving ? "Finalizando..." : "Confirmar finalização"}
-                  </Button>
-                  <Button
-                    type="button"
-                    className="bg-neutral-800 hover:bg-neutral-700 text-gray-100 text-xs"
-                    onClick={() => {
-                      setFinishingRoute(null);
-                      setEndKmInput("");
-                      setEndDestinoInput("");
-                      setObsInput("");
-                      setErrorMsg("");
-                      setSuccessMsg("");
-                    }}
-                  >
-                    Cancelar ação
-                  </Button>
-                </div>
-              </form>
-            )}
-
-            {cancelingRoute && (
-              <form onSubmit={handleConfirmarCancelamento} className="space-y-3">
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1">
-                    Motivo do cancelamento (opcional, mas recomendado)
-                  </label>
-                  <textarea
-                    placeholder="Ex: rota lançada no veículo errado, cliente cancelou a entrega..."
-                    value={cancelReasonInput}
-                    onChange={(e) => setCancelReasonInput(e.target.value)}
-                    className="w-full rounded-md bg-neutral-950 border border-neutral-700 px-3 py-2 text-sm text-gray-100 placeholder:text-gray-500 resize-y min-h-[100px]"
-                  />
-                </div>
-
-                {errorMsg && (
-                  <p className="text-sm text-red-400 font-medium">{errorMsg}</p>
-                )}
-                {successMsg && (
-                  <p className="text-sm text-green-400 font-medium">
-                    {successMsg}
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <Button
-                    type="submit"
-                    disabled={saving}
-                    className="bg-red-600 hover:bg-red-500 text-white font-semibold text-sm"
-                  >
-                    {saving ? "Cancelando..." : "Cancelar"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    onClick={() => {
-                      setCancelingRoute(null);
-                      setCancelReasonInput("");
-                      setErrorMsg("");
-                      setSuccessMsg("");
-                    }}
-                  >
-                    Cancelar
-                  </Button>
-                </div>
-              </form>
-            )}
-          </Card>
-        </div>
-      )}
         </>
       ) : null}
 
       <Dialog
         open={formOpen}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) {
             setFormOpen(false);
             resetForm();
@@ -2507,156 +2192,36 @@ export default function RotasPage() {
           }
         }}
       >
-        <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
-          <DialogHeader>
+        <DialogContent showCloseButton={!saving} className="fleet-record-dialog overflow-hidden p-0 sm:max-w-2xl">
+          <div className="flex max-h-[90dvh] flex-col">
+          <DialogHeader className="shrink-0 border-b border-border px-6 py-5">
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <RouteIcon className="h-5 w-5 text-blue-600 dark:text-yellow-200" />
               Nova rota
             </DialogTitle>
             <DialogDescription>
-              Preencha os dados principais para iniciar uma nova saida da frota.
+              Selecione o veículo, o motorista e a finalidade da saída.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCriarRota} className="space-y-4">
-            <div className="grid gap-3 md:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                  Veiculo
-                </label>
-                <select
-                  className="app-select"
-                  value={selectedVehicleId}
-                  onChange={(e) => setSelectedVehicleId(e.target.value)}
-                >
-                  <option value="">Selecione um veiculo disponivel...</option>
-                  {availableVehiclesForRoute.map((vehicle) => (
-                    <option key={vehicle.id} value={vehicle.id}>
-                      {vehicle.plate} · {vehicle.model} ({vehicle.storeId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                  Motorista
-                </label>
-                <select
-                  className="app-select"
-                  value={selectedDriverId}
-                  onChange={(e) => setSelectedDriverId(e.target.value)}
-                >
-                  <option value="">Selecione um motorista...</option>
-                  {availableDriversForRoute.map((driver) => (
-                    <option key={driver.id} value={driver.id}>
-                      {driver.name} ({driver.storeId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                  Origem
-                </label>
-                <Input
-                  value={origem}
-                  onChange={(e) => setOrigem(e.target.value)}
-                  placeholder="Origem da rota"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                  Destino
-                </label>
-                <Input
-                  value={destino}
-                  onChange={(e) => setDestino(e.target.value)}
-                  placeholder="Destino da rota"
-                />
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                  KM inicial
-                </label>
-                <Input
-                  value={startKmInput}
-                  onChange={(e) => setStartKmInput(e.target.value)}
-                  placeholder="Deixe em branco para usar o KM atual do veiculo"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="app-panel-muted p-4">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                  Veiculo selecionado
-                </p>
-                <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                  {selectedVehicle
-                    ? `${selectedVehicle.plate} · ${selectedVehicle.model}`
-                    : "Selecione um veiculo disponivel"}
-                </p>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  {selectedVehicle
-                    ? `${selectedVehicle.storeId || "Loja nao informada"} · ${getVehicleStatusLabel(selectedVehicle.status)}`
-                    : "A rota usa apenas veiculos livres, fora de manutencao e sem bloqueio operacional."}
-                </p>
-              </div>
-
-              <div className="app-panel-muted p-4">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                  Motorista e cobertura
-                </p>
-                <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                  {selectedDriver
-                    ? `${selectedDriver.name} · ${selectedDriver.storeId || "Loja nao informada"}`
-                    : "Selecione um motorista da mesma loja"}
-                </p>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  {selectedVehicle
-                    ? `${getResponsibleCoverageCount(selectedVehicle)} responsavel(is) vinculado(s) · KM atual ${selectedVehicle.currentKm ?? "nao informado"}`
-                    : "O sistema sugere o KM atual do veiculo quando ele ja estiver registrado."}
-                </p>
-              </div>
-            </div>
-
-            {errorMsg ? (
-              <p className="text-sm font-medium text-red-500 dark:text-red-300">
-                {errorMsg}
-              </p>
-            ) : null}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={() => {
-                  setFormOpen(false);
-                  resetForm();
-                  setErrorMsg("");
-                }}
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="submit"
-                disabled={saving}
-                className="bg-yellow-400 text-black hover:bg-yellow-300 dark:bg-yellow-300 dark:text-black"
-              >
-                {saving ? "Iniciando..." : "Iniciar rota"}
-              </Button>
-            </DialogFooter>
-          </form>
+          <RouteStartForm
+            vehicles={availableVehiclesForRoute} drivers={availableDriversForRoute}
+            vehicleId={selectedVehicleId} driverId={selectedDriverId}
+            origin={origem} destination={destino} startKm={startKmInput}
+            onVehicleChange={selectVehicle} onDriverChange={setSelectedDriverId}
+            onOriginChange={setOrigem} onDestinationChange={setDestino}
+            onStartKmChange={setStartKmInput} onSubmit={handleCriarRota}
+            onCancel={() => { setFormOpen(false); resetForm(); setErrorMsg(""); }}
+            saving={saving} error={errorMsg}
+          />
+                  </div>
         </DialogContent>
       </Dialog>
 
       <Dialog
         open={!!finishingRoute}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) {
             setFinishingRoute(null);
             setEndKmInput("");
@@ -2666,7 +2231,7 @@ export default function RotasPage() {
           }
         }}
       >
-        <DialogContent className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <CheckCircle2 className="h-5 w-5 text-yellow-600 dark:text-yellow-200" />
@@ -2678,92 +2243,22 @@ export default function RotasPage() {
           </DialogHeader>
 
           {finishingRoute ? (
-            <form onSubmit={handleFinalizarRota} className="space-y-4">
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="app-panel-muted p-4">
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                    Veiculo
-                  </p>
-                  <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                    {finishingRoute.vehiclePlate} · {finishingRoute.vehicleModel}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {finishingRoute.storeId || "Loja nao informada"}
-                  </p>
-                </div>
-
-                <div className="app-panel-muted p-4">
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                    Inicio da rota
-                  </p>
-                  <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                    {formatRouteDateTime(finishingRoute.startAt)}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    KM inicial: <span className="font-mono">{finishingRoute.startKm} km</span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid gap-3 md:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                    KM final
-                  </label>
-                  <Input
-                    value={endKmInput}
-                    onChange={(e) => setEndKmInput(e.target.value)}
-                    placeholder="Informe o KM final"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                    Destino
-                  </label>
-                  <Input
-                    value={endDestinoInput}
-                    onChange={(e) => setEndDestinoInput(e.target.value)}
-                    placeholder="Destino final da rota"
-                  />
-                </div>
-
-                <div className="md:col-span-2">
-                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                    Observacoes
-                  </label>
-                  <textarea
-                    value={obsInput}
-                    onChange={(e) => setObsInput(e.target.value)}
-                    placeholder="Registre ocorrencias, retorno do veiculo ou detalhes do encerramento."
-                    className="app-textarea min-h-[110px]"
-                  />
-                </div>
-              </div>
-
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={() => {
-                    setFinishingRoute(null);
-                    setEndKmInput("");
-                    setEndDestinoInput("");
-                    setObsInput("");
-                    setErrorMsg("");
-                  }}
-                >
-                  Cancelar
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={saving}
-                  className="bg-emerald-600 text-white hover:bg-emerald-500"
-                >
-                  {saving ? "Finalizando..." : "Concluir"}
-                </Button>
-              </DialogFooter>
-            </form>
+            <FleetEntryForm padded={false}
+              sections={[{ title: "Encerramento da rota", fields: [
+                { name: "endKm", label: "KM final", required: true, inputMode: "decimal", value: endKmInput, onChange: setEndKmInput, placeholder: "Informe a leitura do hodômetro", hint: "A leitura deve ser igual ou maior que o KM inicial." },
+                { name: "destination", label: "Destino final", value: endDestinoInput, onChange: setEndDestinoInput, placeholder: "Local de chegada" },
+                { name: "notes", label: "Observações", type: "textarea", value: obsInput, onChange: setObsInput, placeholder: "Ocorrências e detalhes do retorno" },
+              ] }]}
+              summary={[
+                { label: "Veículo", value: finishingRoute.vehiclePlate + " · " + finishingRoute.vehicleModel },
+                { label: "Motorista", value: finishingRoute.driverName },
+                { label: "KM inicial", value: finishingRoute.startKm.toLocaleString("pt-BR") + " km" },
+                { label: "Distância percorrida", value: endKmInput.trim() && Number.isFinite(Number(endKmInput.replace(",", "."))) && Number(endKmInput.replace(",", ".")) >= finishingRoute.startKm ? (Number(endKmInput.replace(",", ".")) - finishingRoute.startKm).toLocaleString("pt-BR") + " km" : "Informe um KM final válido" },
+              ]}
+              note="Ao concluir, a rota vai para o histórico e o veículo fica disponível para uma nova saída."
+              error={errorMsg} saving={saving} submitLabel="Concluir rota" cancelLabel="Voltar"
+              onSubmit={handleFinalizarRota} onCancel={() => { setFinishingRoute(null); setEndKmInput(""); setEndDestinoInput(""); setObsInput(""); setErrorMsg(""); }}
+            />
           ) : null}
         </DialogContent>
       </Dialog>
@@ -2771,6 +2266,7 @@ export default function RotasPage() {
       <Dialog
         open={!!cancelingRoute}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) {
             setCancelingRoute(null);
             setCancelReasonInput("");
@@ -2778,7 +2274,7 @@ export default function RotasPage() {
           }
         }}
       >
-        <DialogContent className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <XCircle className="h-5 w-5 text-red-500 dark:text-red-300" />
@@ -2790,58 +2286,18 @@ export default function RotasPage() {
           </DialogHeader>
 
           {cancelingRoute ? (
-            <form onSubmit={handleConfirmarCancelamento} className="space-y-4">
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="app-panel-muted p-4">
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                    Veiculo
-                  </p>
-                  <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                    {cancelingRoute.vehiclePlate} · {cancelingRoute.vehicleModel}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {cancelingRoute.storeId || "Loja nao informada"}
-                  </p>
-                </div>
-
-                <div className="app-panel-muted p-4">
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                    Referencia
-                  </p>
-                  <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                    {formatRouteDateTime(cancelingRoute.startAt)}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    KM inicial: <span className="font-mono">{cancelingRoute.startKm} km</span>
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                  Motivo do cancelamento
-                </label>
-                <textarea
-                  value={cancelReasonInput}
-                  onChange={(e) => setCancelReasonInput(e.target.value)}
-                  placeholder="Explique o motivo para manter o historico mais confiavel."
-                  className="app-textarea min-h-[110px]"
-                />
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  O motivo do cancelamento agora e obrigatorio para preservar o contexto da operacao.
-                </p>
-              </div>
-
-              <DialogFooter>
-                <Button
-                  type="submit"
-                  disabled={saving}
-                  variant="destructive"
-                >
-                  {saving ? "Cancelando..." : "Cancelar rota"}
-                </Button>
-              </DialogFooter>
-            </form>
+            <FleetEntryForm padded={false}
+              sections={[{ title: "Cancelamento da rota", fields: [
+                { name: "reason", label: "Motivo do cancelamento", type: "textarea", required: true, value: cancelReasonInput, onChange: setCancelReasonInput, placeholder: "Descreva por que a saída será cancelada", hint: "O motivo ficará registrado no histórico da rota." },
+              ] }]}
+              summary={[
+                { label: "Veículo", value: cancelingRoute.vehiclePlate + " · " + cancelingRoute.vehicleModel },
+                { label: "Motorista", value: cancelingRoute.driverName },
+                { label: "Saída registrada", value: formatRouteDateTime(cancelingRoute.startAt) },
+              ]}
+              error={errorMsg} saving={saving} submitLabel="Confirmar cancelamento" submitVariant="destructive" cancelLabel="Voltar"
+              onSubmit={handleConfirmarCancelamento} onCancel={() => { setCancelingRoute(null); setCancelReasonInput(""); setErrorMsg(""); }}
+            />
           ) : null}
         </DialogContent>
       </Dialog>
@@ -2849,13 +2305,14 @@ export default function RotasPage() {
       <Dialog
         open={!!deletingRoute}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) {
             setDeletingRoute(null);
             setErrorMsg("");
           }
         }}
       >
-        <DialogContent className="max-w-lg border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="max-w-lg border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <XCircle className="h-5 w-5 text-red-500 dark:text-red-300" />
@@ -2881,7 +2338,7 @@ export default function RotasPage() {
               </div>
 
               <DialogFooter>
-                <Button type="button" variant="destructive" onClick={() => setDeletingRoute(null)}>
+                <Button type="button" variant="outline" onClick={() => setDeletingRoute(null)} disabled={saving}>
                   Cancelar
                 </Button>
                 <Button
@@ -2901,10 +2358,11 @@ export default function RotasPage() {
       <Dialog
         open={!!editingRoute}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) fecharEdicaoRota();
         }}
       >
-        <DialogContent className="max-h-[calc(100vh-2rem)] max-w-2xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="fleet-record-dialog max-h-[calc(100vh-2rem)] sm:max-w-2xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
           <div className="flex max-h-[calc(100vh-2rem)] flex-col">
             <DialogHeader className="shrink-0 border-b border-border px-6 py-5">
               <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
@@ -2979,16 +2437,7 @@ export default function RotasPage() {
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                        Origem
-                      </label>
-                      <Input
-                        value={editOrigemInput}
-                        onChange={(e) => setEditOrigemInput(e.target.value)}
-                        placeholder="Origem da rota"
-                      />
-                    </div>
+                    <RouteOriginField value={editOrigemInput} onChange={setEditOrigemInput} />
 
                     <div>
                       <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
@@ -3090,7 +2539,7 @@ export default function RotasPage() {
                 </div>
 
                 <DialogFooter className="shrink-0 border-t border-border bg-white px-6 py-4 dark:bg-[#08080a]">
-                  <Button type="button" variant="destructive" onClick={fecharEdicaoRota}>
+                  <Button type="button" variant="outline" onClick={fecharEdicaoRota} disabled={saving}>
                     Cancelar
                   </Button>
                   <Button type="submit" disabled={saving}>
@@ -3374,7 +2823,7 @@ export default function RotasPage() {
                               {saving ? "Salvando..." : "Salvar observacoes"}
                             </Button>
                           ) : null}
-                          <Button type="button" variant="destructive" onClick={fecharObsRoute}>
+                          <Button type="button" variant="outline" onClick={fecharObsRoute} disabled={saving}>
                             Cancelar
                           </Button>
                         </div>
@@ -3556,7 +3005,7 @@ export default function RotasPage() {
                                     variant="outline"
                                     className="text-xs"
                                     onClick={fecharObsRoute}
-                                  >
+                                   disabled={saving}>
                                     Fechar
                                   </Button>
                                 </div>

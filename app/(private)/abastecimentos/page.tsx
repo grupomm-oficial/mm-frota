@@ -2,19 +2,19 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
+import { createFueling, correctFleetRecord, deleteFleetRecord, fleetErrorMessage } from "@/lib/fleet-operations";
 import {
   collection,
   getDocs,
-  doc,
-  deleteDoc,
   query,
   orderBy,
-  writeBatch,
 } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { FleetEntryForm } from "@/components/fleet/FleetEntryForm";
 import { Input } from "@/components/ui/input";
+import { useOperationDialogs } from "@/components/ui/operation-dialogs";
 import { Card } from "@/components/ui/card";
 import {
   Dialog,
@@ -154,19 +154,7 @@ function getCurrentMonthDateRange() {
   };
 }
 
-function getVehicleStatusLabel(status?: VehicleOption["status"]) {
-  if (status === "em_rota") return "Em rota";
-  if (status === "manutencao") return "Em manutencao";
-  return "Disponivel";
-}
 
-function getResponsibleCoverageCount(
-  vehicle?: Pick<VehicleOption, "responsibleUserId" | "responsibleUserIds"> | null
-) {
-  if (!vehicle) return 0;
-  if (vehicle.responsibleUserIds?.length) return vehicle.responsibleUserIds.length;
-  return vehicle.responsibleUserId ? 1 : 0;
-}
 
 function canUserUseVehicle(
   user: { id: string; role?: string; storeId?: string | null } | null | undefined,
@@ -184,6 +172,7 @@ function canUserUseVehicle(
 export default function AbastecimentosPage() {
   const { user } = useAuth();
   const router = useRouter();
+  const { confirm, showSuccess, operationDialogs } = useOperationDialogs();
 
   const [vehicles, setVehicles] = useState<VehicleOption[]>([]);
   const [fuelings, setFuelings] = useState<Fueling[]>([]);
@@ -213,8 +202,8 @@ export default function AbastecimentosPage() {
   const [deletingFueling, setDeletingFueling] = useState<Fueling | null>(null);
 
   // Filtros de período (data inicial e final)
-  const [startFilter, setStartFilter] = useState("");
-  const [endFilter, setEndFilter] = useState("");
+  const [startFilter, setStartFilter] = useState(() => getCurrentMonthDateRange().start);
+  const [endFilter, setEndFilter] = useState(() => getCurrentMonthDateRange().end);
   const [searchFilter, setSearchFilter] = useState("");
   const [vehicleFilter, setVehicleFilter] = useState("todos");
   const [storeFilter, setStoreFilter] = useState("todas");
@@ -236,13 +225,6 @@ export default function AbastecimentosPage() {
     const offset = source.getTimezoneOffset() * 60000;
     return new Date(source.getTime() - offset).toISOString().slice(0, 16);
   }
-
-  // Define período padrão = mês corrente
-  useEffect(() => {
-    const { start, end } = getCurrentMonthDateRange();
-    setStartFilter(start);
-    setEndFilter(end);
-  }, []);
 
   useEffect(() => {
     async function loadData() {
@@ -369,6 +351,7 @@ export default function AbastecimentosPage() {
 
   async function handleSalvarAbastecimento(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
@@ -441,10 +424,7 @@ export default function AbastecimentosPage() {
       const nowISO = date || new Date().toISOString();
       const nextStationName = stationName.trim() || null;
 
-      const newDoc = doc(collection(db, "fuelings"));
-      const batch = writeBatch(db);
-
-      batch.set(newDoc, {
+      const fuelingId = await createFueling(db, user, {
         vehicleId: vehicle.id,
         vehiclePlate: vehicle.plate,
         vehicleModel: vehicle.model,
@@ -459,17 +439,10 @@ export default function AbastecimentosPage() {
         stationName: nextStationName,
       });
 
-      // Atualiza KM atual do veículo
-      batch.update(doc(db, "vehicles", vehicle.id), {
-        currentKm: odom,
-      });
-
-      await batch.commit();
-
       // Atualiza listas locais
       setFuelings((prev) => [
         {
-          id: newDoc.id,
+          id: fuelingId,
           vehicleId: vehicle.id,
           vehiclePlate: vehicle.plate,
           vehicleModel: vehicle.model,
@@ -495,19 +468,26 @@ export default function AbastecimentosPage() {
       setFormOpen(false);
       resetForm();
       setSuccessMsg("Abastecimento registrado com sucesso.");
+      showSuccess({ title: "Abastecimento registrado!", description: "O lançamento foi salvo e a quilometragem do veículo foi atualizada.", details: [
+        { label: "Veículo", value: vehicle.plate + " · " + vehicle.model },
+        { label: "Valor total", value: total.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "Combustível", value: lit.toLocaleString("pt-BR") + " L" },
+        { label: "Hodômetro", value: odom.toLocaleString("pt-BR") + " km" },
+      ] });
     } catch (error) {
       console.error("Erro ao registrar abastecimento:", error);
-      setErrorMsg("Erro ao registrar abastecimento. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao registrar abastecimento. Tente novamente."));
     } finally {
       setSaving(false);
     }
   }
 
   async function confirmDeleteFueling() {
+    if (saving) return;
     if (!isAdmin || !deletingFueling) return;
 
     try {
-      await deleteDoc(doc(db, "fuelings", deletingFueling.id));
+      await deleteFleetRecord(db, user!, "fuelings", deletingFueling.id);
       setFuelings((prev) =>
         prev.filter((item) => item.id !== deletingFueling.id)
       );
@@ -515,7 +495,7 @@ export default function AbastecimentosPage() {
       setSuccessMsg("Abastecimento excluido com sucesso.");
     } catch (error) {
       console.error("Erro ao excluir abastecimento:", error);
-      setErrorMsg("Erro ao excluir abastecimento. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao excluir abastecimento. Tente novamente."));
     }
   }
 
@@ -523,6 +503,7 @@ export default function AbastecimentosPage() {
     e: React.FormEvent<HTMLFormElement>
   ) {
     e.preventDefault();
+    if (saving) return;
     if (!editingFueling || !user || !isAdmin) return;
 
     try {
@@ -578,9 +559,16 @@ export default function AbastecimentosPage() {
         return;
       }
 
-      const confirmed = window.confirm(
-        `Confirmar ajuste administrativo deste abastecimento?\n\nVeiculo: ${editingFueling.vehiclePlate}\nKM: ${editingFueling.odometerKm} -> ${nextOdometer}\nMotivo: ${nextEditReason}`
-      );
+      const confirmed = await confirm({
+        title: "Salvar ajustes do abastecimento?", confirmLabel: "Confirmar ajustes",
+        description: "Revise a leitura e os valores. O motivo ficará registrado na auditoria.",
+        details: [
+          { label: "Veículo", value: editingFueling.vehiclePlate },
+          { label: "Quilometragem", value: editingFueling.odometerKm + " → " + nextOdometer + " km" },
+          { label: "Valor total", value: nextTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+          { label: "Motivo do ajuste", value: nextEditReason },
+        ],
+      });
 
       if (!confirmed) {
         return;
@@ -589,31 +577,13 @@ export default function AbastecimentosPage() {
       setSaving(true);
 
       const updatedAt = new Date().toISOString();
-      const shouldSyncVehicleKm =
-        (vehicle.currentKm ?? 0) < nextOdometer ||
-        vehicle.currentKm === editingFueling.odometerKm;
-
-      const batch = writeBatch(db);
-      batch.update(doc(db, "fuelings", editingFueling.id), {
-        date: nextDate,
-        odometerKm: nextOdometer,
-        liters: nextLiters,
-        pricePerL: nextPrice,
-        total: nextTotal,
-        stationName: nextStationName,
-        updatedAt,
-        updatedById: user.id,
-        updatedByName: user.name,
-        editReason: nextEditReason,
-      });
-
-      if (shouldSyncVehicleKm) {
-        batch.update(doc(db, "vehicles", vehicle.id), {
-          currentKm: nextOdometer,
+      const syncedVehicleKm = await correctFleetRecord(db, user, "fuelings", editingFueling.id,
+        { ...editingFueling }, {
+          date: nextDate, odometerKm: nextOdometer, liters: nextLiters,
+          pricePerL: nextPrice, total: nextTotal, stationName: nextStationName,
+          updatedAt, updatedById: user.id, updatedByName: user.name, editReason: nextEditReason,
         });
-      }
-
-      await batch.commit();
+      const shouldSyncVehicleKm = true;
 
       setFuelings((prev) =>
         prev
@@ -643,7 +613,7 @@ export default function AbastecimentosPage() {
       if (shouldSyncVehicleKm) {
         setVehicles((prev) =>
           prev.map((item) =>
-            item.id === vehicle.id ? { ...item, currentKm: nextOdometer } : item
+            item.id === vehicle.id ? { ...item, currentKm: syncedVehicleKm } : item
           )
         );
       }
@@ -652,7 +622,7 @@ export default function AbastecimentosPage() {
       setSuccessMsg("Abastecimento atualizado com sucesso.");
     } catch (error) {
       console.error("Erro ao atualizar abastecimento:", error);
-      setErrorMsg("Erro ao atualizar abastecimento. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao atualizar abastecimento. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -825,6 +795,7 @@ export default function AbastecimentosPage() {
 
   return (
     <div className="app-page">
+      {operationDialogs}
       {/* Cabeçalho */}
       <PageHeader
         eyebrow="Operacao e custos"
@@ -1050,90 +1021,16 @@ export default function AbastecimentosPage() {
         </div>
       </Card>
 
-      {false && (
-      <Card className="app-panel-muted p-4 md:p-5">
-        <div className="flex flex-wrap gap-3 text-xs text-gray-300 mb-2">
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Registros no período:{" "}
-            <span className="font-semibold text-yellow-400">
-              {filteredFuelings.length}
-            </span>
-          </span>
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Litros abastecidos:{" "}
-            <span className="font-semibold text-sky-400">
-              {totalLitros.toFixed(2)} L
-            </span>
-          </span>
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Total em combustível:{" "}
-            <span className="font-semibold text-yellow-300">
-              R$ {totalGasto.toFixed(2)}
-            </span>
-          </span>
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Média R$/L:{" "}
-            <span className="font-semibold text-green-400">
-              R$ {mediaPreco.toFixed(3)}
-            </span>
-          </span>
-        </div>
 
-        {/* Filtro de período */}
-        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-300 mt-1">
-          <span className="text-[11px] uppercase tracking-wide text-gray-400">
-            Filtro de período:
-          </span>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-gray-400">De</span>
-              <Input
-                type="date"
-                className="h-8 bg-neutral-950 border-neutral-700 text-gray-100 text-xs"
-                value={startFilter}
-                onChange={(e) => setStartFilter(e.target.value)}
-              />
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-gray-400">At?</span>
-              <Input
-                type="date"
-                className="h-8 bg-neutral-950 border-neutral-700 text-gray-100 text-xs"
-                value={endFilter}
-                onChange={(e) => setEndFilter(e.target.value)}
-              />
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8 border-yellow-500 text-yellow-300 hover:bg-yellow-500 hover:text-black text-[11px] font-semibold"
-              onClick={handleClearFilter}
-            >
-              Limpar filtro
-            </Button>
-          </div>
-
-          {startFilter && (
-            <span className="text-[11px] text-gray-400">
-              Período atual:{" "}
-              <span className="text-gray-200">
-                {formatFilterDateLabel(startFilter)}{" "}
-                {endFilter && "at? " + formatFilterDateLabel(endFilter)}
-              </span>
-            </span>
-          )}
-        </div>
-      </Card>
-      )}
 
       <Dialog
         open={formOpen}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) closeNewFuelingDialog();
         }}
       >
-        <DialogContent className="max-h-[calc(100vh-2rem)] max-w-2xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="fleet-record-dialog max-h-[calc(100vh-2rem)] sm:max-w-2xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
           <div className="flex max-h-[calc(100vh-2rem)] flex-col">
             <DialogHeader className="shrink-0 border-b border-border px-6 py-5">
               <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
@@ -1141,144 +1038,31 @@ export default function AbastecimentosPage() {
                 Novo abastecimento
               </DialogTitle>
               <DialogDescription>
-                Registre combustivel com o mesmo fluxo rapido e focado que usamos em rotas.
+                Informe os dados do comprovante. Os litros são calculados automaticamente.
               </DialogDescription>
             </DialogHeader>
 
-            <form onSubmit={handleSalvarAbastecimento} className="flex min-h-0 flex-1 flex-col">
-              <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Veiculo
-                    </label>
-                    <select
-                      className="app-select"
-                      value={vehicleId}
-                      onChange={(e) => handleChangeVehicle(e.target.value)}
-                    >
-                      <option value="">Selecione um veiculo...</option>
-                      {vehicles.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.plate} · {v.model} ({v.storeId})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Data e hora
-                    </label>
-                    <Input
-                      type="datetime-local"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      KM do hodometro
-                    </label>
-                    <Input
-                      placeholder="Ex: 45230"
-                      value={odometerKm}
-                      onChange={(e) => setOdometerKm(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Valor total (R$)
-                    </label>
-                    <Input
-                      placeholder="Ex: 250,00"
-                      value={totalValue}
-                      onChange={(e) => setTotalValue(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Valor por litro (R$)
-                    </label>
-                    <Input
-                      placeholder="Ex: 5,29"
-                      value={pricePerL}
-                      onChange={(e) => setPricePerL(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Posto / observacao
-                    </label>
-                    <Input
-                      placeholder="Nome do posto ou observacao"
-                      value={stationName}
-                      onChange={(e) => setStationName(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-2">
-                  <div className="app-panel-muted p-4">
-                    <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                      Veiculo selecionado
-                    </p>
-                    <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                      {selectedVehicle
-                        ? `${selectedVehicle.plate} · ${selectedVehicle.model}`
-                        : "Selecione um veiculo para continuar"}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {selectedVehicle
-                        ? `${selectedVehicle.storeId || "Loja nao informada"} · ${getVehicleStatusLabel(selectedVehicle.status)}`
-                        : "O sistema sugere o KM atual quando o veiculo ja tem leitura salva."}
-                    </p>
-                  </div>
-
-                  <div className="app-panel-muted p-4">
-                    <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                      Leitura operacional
-                    </p>
-                    <p className="mt-2 text-lg font-semibold text-slate-950 dark:text-white">
-                      {previewLiters != null ? `${previewLiters.toFixed(2)} L` : "-"}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {selectedVehicle
-                        ? `${getResponsibleCoverageCount(selectedVehicle)} responsavel(is) vinculado(s) · KM atual ${selectedVehicle.currentKm ?? "nao informado"}`
-                        : "Os litros sao calculados automaticamente a partir do valor total e do preco por litro."}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="app-panel-muted p-4">
-                  <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                    Orientacao
-                  </p>
-                  <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">
-                    Registre o KM real no momento do abastecimento para manter consumo, historico e disponibilidade da frota organizados.
-                  </p>
-                </div>
-
-                {errorMsg ? (
-                  <p className="text-sm font-medium text-red-500 dark:text-red-300">
-                    {errorMsg}
-                  </p>
-                ) : null}
-              </div>
-
-              <DialogFooter className="shrink-0 border-t border-border bg-white px-6 py-4 dark:bg-[#08080a]">
-                <Button type="button" variant="destructive" onClick={closeNewFuelingDialog}>
-                  Cancelar
-                </Button>
-                <Button type="submit" disabled={saving}>
-                  {saving ? "Salvando..." : "Salvar abastecimento"}
-                </Button>
-              </DialogFooter>
-            </form>
+            <FleetEntryForm
+              sections={[
+                { title: "Veículo e registro", fields: [
+                  { name: "vehicle", label: "Veículo", type: "select", required: true, value: vehicleId, onChange: handleChangeVehicle,
+                    placeholder: "Selecione um veículo", options: vehicles.filter((v) => v.status !== "manutencao").map((v) => ({ value: v.id, label: v.plate + " · " + v.model + " (" + v.storeId + ")" })) },
+                  { name: "date", label: "Data e hora", type: "datetime-local", required: true, value: date, onChange: setDate },
+                  { name: "km", label: "Hodômetro (km)", required: true, value: odometerKm, onChange: setOdometerKm, inputMode: "decimal", placeholder: "Ex.: 45230", hint: "Informe a leitura no momento do abastecimento." },
+                ] },
+                { title: "Dados do comprovante", fields: [
+                  { name: "total", label: "Valor total (R$)", required: true, value: totalValue, onChange: setTotalValue, inputMode: "decimal", placeholder: "Ex.: 250,00" },
+                  { name: "price", label: "Preço por litro (R$)", required: true, value: pricePerL, onChange: setPricePerL, inputMode: "decimal", placeholder: "Ex.: 5,29" },
+                  { name: "station", label: "Posto / observação", value: stationName, onChange: setStationName, placeholder: "Nome do posto" },
+                ] },
+              ]}
+              summary={[
+                { label: "Veículo", value: selectedVehicle ? selectedVehicle.plate + " · " + selectedVehicle.model : "Selecione um veículo" },
+                { label: "Litros calculados", value: previewLiters != null ? previewLiters.toLocaleString("pt-BR") + " L" : "Preencha o total e o preço por litro" },
+              ]}
+              error={errorMsg} saving={saving} submitLabel="Registrar abastecimento"
+              onSubmit={handleSalvarAbastecimento} onCancel={closeNewFuelingDialog}
+            />
           </div>
         </DialogContent>
       </Dialog>
@@ -1286,10 +1070,11 @@ export default function AbastecimentosPage() {
       <Dialog
         open={!!deletingFueling}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) closeDeleteFueling();
         }}
       >
-        <DialogContent className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <Trash2 className="h-5 w-5 text-red-500 dark:text-red-300" />
@@ -1323,7 +1108,7 @@ export default function AbastecimentosPage() {
               ) : null}
 
               <DialogFooter>
-                <Button type="button" variant="destructive" onClick={closeDeleteFueling}>
+                <Button type="button" variant="outline" onClick={closeDeleteFueling} disabled={saving}>
                   Cancelar
                 </Button>
                 <Button
@@ -1341,145 +1126,16 @@ export default function AbastecimentosPage() {
       </Dialog>
 
       {/* Formulário */}
-      {false && formOpen && (
-        <Card className="app-panel p-4 md:p-5">
-          <h2 className="text-lg font-semibold text-yellow-400 mb-3">
-            Registrar novo abastecimento
-          </h2>
 
-          <form onSubmit={handleSalvarAbastecimento} className="space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Veículo
-                </label>
-                <select
-                  className="w-full rounded-md bg-neutral-950 border border-neutral-700 px-3 py-2 text-sm text-gray-100"
-                  value={vehicleId}
-                  onChange={(e) => handleChangeVehicle(e.target.value)}
-                >
-                  <option value="">Selecione um veículo...</option>
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.plate} · {v.model} ({v.storeId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Data e Hora
-                </label>
-                <Input
-                  type="datetime-local"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  KM do hodômetro
-                </label>
-                <Input
-                  placeholder="Ex: 45230"
-                  value={odometerKm}
-                  onChange={(e) => setOdometerKm(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Valor Total (R$)
-                </label>
-                <Input
-                  placeholder="Ex: 250,00"
-                  value={totalValue}
-                  onChange={(e) => setTotalValue(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Valor por litro (R$)
-                </label>
-                <Input
-                  placeholder="Ex: 5,29"
-                  value={pricePerL}
-                  onChange={(e) => setPricePerL(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Posto / Observacao (opcional)
-                </label>
-                <Input
-                  placeholder="Nome do posto ou observacao"
-                  value={stationName}
-                  onChange={(e) => setStationName(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-            </div>
-
-            {/* Preview do cálculo automático */}
-            <div className="text-xs text-gray-300 mt-1">
-              Quantidade calculada:{" "}
-              <span className="font-semibold text-sky-400">
-                {previewLiters != null
-                  ? `${previewLiters?.toFixed(2)} L`
-                  : "-"}
-              </span>
-            </div>
-
-            {errorMsg && (
-              <p className="text-sm text-red-400 font-medium mt-1">
-                {errorMsg}
-              </p>
-            )}
-            {successMsg && (
-              <p className="text-sm text-green-400 font-medium mt-1">
-                {successMsg}
-              </p>
-            )}
-
-            <div className="flex items-center gap-2 pt-2">
-              <Button
-                type="submit"
-                disabled={saving}
-                className="bg-yellow-500 hover:bg-yellow-400 text-black font-semibold"
-              >
-                {saving ? "Salvando..." : "Salvar abastecimento"}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="border-neutral-700 text-gray-300 hover:bg-neutral-800 text-sm"
-                onClick={() => {
-                  setFormOpen(false);
-                  resetForm();
-                }}
-              >
-                Cancelar
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
 
       <Dialog
         open={!!editingFueling}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) closeEditFueling();
         }}
       >
-        <DialogContent className="max-h-[calc(100vh-2rem)] max-w-2xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="fleet-record-dialog max-h-[calc(100vh-2rem)] sm:max-w-2xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
           <div className="flex max-h-[calc(100vh-2rem)] flex-col">
             <DialogHeader className="shrink-0 border-b border-border px-6 py-5">
               <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
@@ -1648,7 +1304,7 @@ export default function AbastecimentosPage() {
                 </div>
 
                 <DialogFooter className="shrink-0 border-t border-border bg-white px-6 py-4 dark:bg-[#08080a]">
-                  <Button type="button" variant="destructive" onClick={closeEditFueling}>
+                  <Button type="button" variant="outline" onClick={closeEditFueling} disabled={saving}>
                     Cancelar
                   </Button>
                   <Button type="submit" disabled={saving}>

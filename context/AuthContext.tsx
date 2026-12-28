@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged, signOut } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, onSnapshot } from "firebase/firestore";
 
 interface UserData {
   id: string;
@@ -31,61 +31,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let mounted = true;
 
-    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (!mounted) return;
-
+    let stopUserListener: (() => void) | undefined;
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      stopUserListener?.();
+      stopUserListener = undefined;
+      setUser(null);
       if (!firebaseUser) {
-        setUser(null);
         setLoading(false);
         return;
       }
-
-      try {
-        setLoading(true);
-
-        const ref = doc(db, "users", firebaseUser.uid);
-        const snap = await getDoc(ref);
-
-        if (!mounted) return;
-
-        if (!snap.exists()) {
-          setUser(null);
-          await signOut(auth);
-          return;
-        }
-
+      setLoading(true);
+      stopUserListener = onSnapshot(doc(db, "users", firebaseUser.uid), (snap) => {
+        if (!mounted || auth.currentUser?.uid !== firebaseUser.uid) return;
         const data = snap.data();
-        const isActive = data.active !== false;
-
-        if (!isActive) {
+        if (!data || data.active === false) {
           setUser(null);
-          await signOut(auth);
+          setLoading(false);
+          void signOut(auth);
           return;
         }
-
         setUser({
           id: firebaseUser.uid,
           name: typeof data.name === "string" ? data.name : "Usuario MM",
           role: data.role === "admin" ? "admin" : "user",
           storeId: typeof data.storeId === "string" ? data.storeId : "",
           mustChangePassword: Boolean(data.mustChangePassword),
-          active: isActive,
+          active: true,
         });
-      } catch (error) {
+        setLoading(false);
+      }, (error) => {
         console.error("Erro ao recuperar sessao do usuario:", error);
-
-        if (mounted) {
+        if (mounted && auth.currentUser?.uid === firebaseUser.uid) {
           setUser(null);
-        }
-      } finally {
-        if (mounted) {
           setLoading(false);
         }
-      }
+      });
     });
 
     return () => {
       mounted = false;
+      stopUserListener?.();
       unsub();
     };
   }, []);

@@ -9,7 +9,6 @@ import { AppHeader } from "@/components/layout/AppHeader";
 import { AppMobileNav } from "@/components/layout/AppMobileNav";
 import { PageLoadingState } from "@/components/layout/PageLoadingState";
 import { AppShellLoading } from "@/components/layout/AppShellLoading";
-import { RouteTransitionOverlay } from "@/components/layout/RouteTransitionOverlay";
 
 export default function PrivateLayout({
   children,
@@ -37,22 +36,7 @@ export default function PrivateLayout({
       return;
     }
 
-    const routesToPrefetch =
-      user.role === "admin"
-        ? [
-            "/rotas",
-            "/rotas/realizadas",
-            "/abastecimentos",
-            "/manutencoes",
-            "/gerenciamento",
-          ]
-        : [
-            "/rotas",
-            "/rotas/realizadas",
-            "/abastecimentos",
-            "/manutencoes",
-            "/gerenciamento",
-          ];
+    const routesToPrefetch = ["/rotas", "/rotas/realizadas", "/abastecimentos", "/manutencoes", "/gerenciamento"];
 
     routesToPrefetch.forEach((route) => {
       router.prefetch(route);
@@ -70,7 +54,7 @@ export default function PrivateLayout({
           title={
             user?.mustChangePassword
               ? "Redirecionando com seguranca"
-              : "Carregando painel"
+              : "Carregando operação"
           }
           description={
             user?.mustChangePassword
@@ -85,23 +69,21 @@ export default function PrivateLayout({
 
   return (
     <div className="app-shell flex min-h-screen bg-transparent text-foreground">
+      <a href="#main-content" className="fleet-skip-link">
+        Ir para o conteúdo
+      </a>
       <div className="hidden lg:block">
         <AppSidebar />
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-[1600px] flex-1 px-3 py-2 md:px-6 md:py-5">
-            <div className="w-full space-y-4 pb-20 md:space-y-6 lg:pb-6">
-              <AppHeader />
-              {children}
-            </div>
-          </div>
+      <div className="fleet-workspace">
+        <AppHeader />
+        <main id="main-content" className="fleet-main">
+          {children}
         </main>
       </div>
 
       <AppMobileNav />
-      <RouteTransitionOverlay />
     </div>
   );
 }

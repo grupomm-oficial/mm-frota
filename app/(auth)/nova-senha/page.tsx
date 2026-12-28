@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { updatePassword } from "firebase/auth";
-import { doc, updateDoc } from "firebase/firestore";
+import { changeFleetPassword } from "@/lib/auth-session";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
 
 import { auth, db } from "@/lib/firebase";
@@ -61,8 +60,7 @@ export default function NovaSenhaPage() {
         return;
       }
 
-      await updatePassword(auth.currentUser, senha1);
-      await updateDoc(doc(db, "users", user.id), { mustChangePassword: false });
+      await changeFleetPassword(auth, db, user.id, senha1);
 
       setOk("Senha alterada com sucesso.");
 

@@ -2,18 +2,19 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
+import { startMaintenance, completeMaintenance, correctFleetRecord, deleteFleetRecord, fleetErrorMessage } from "@/lib/fleet-operations";
 import {
   collection,
   getDocs,
-  doc,
   query,
   orderBy,
-  writeBatch,
 } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { FleetEntryForm } from "@/components/fleet/FleetEntryForm";
 import { Input } from "@/components/ui/input";
+import { useOperationDialogs } from "@/components/ui/operation-dialogs";
 import { Card } from "@/components/ui/card";
 import {
   Dialog,
@@ -162,19 +163,7 @@ function getCurrentMonthDateRange() {
   };
 }
 
-function getVehicleStatusLabel(status?: VehicleOption["status"]) {
-  if (status === "em_rota") return "Em rota";
-  if (status === "manutencao") return "Em manutencao";
-  return "Disponivel";
-}
 
-function getResponsibleCoverageCount(
-  vehicle?: Pick<VehicleOption, "responsibleUserId" | "responsibleUserIds"> | null
-) {
-  if (!vehicle) return 0;
-  if (vehicle.responsibleUserIds?.length) return vehicle.responsibleUserIds.length;
-  return vehicle.responsibleUserId ? 1 : 0;
-}
 
 function canUserUseVehicle(
   user: { id: string; role?: string; storeId?: string | null } | null | undefined,
@@ -192,6 +181,7 @@ function canUserUseVehicle(
 export default function ManutencoesPage() {
   const { user } = useAuth();
   const router = useRouter();
+  const { confirm, showSuccess, operationDialogs } = useOperationDialogs();
 
   const [vehicles, setVehicles] = useState<VehicleOption[]>([]);
   const [maintenances, setMaintenances] = useState<Maintenance[]>([]);
@@ -225,8 +215,8 @@ export default function ManutencoesPage() {
   const [deletingMaintenance, setDeletingMaintenance] = useState<Maintenance | null>(null);
 
   // Filtro de período (data inicial/final) ? padrão: mês corrente
-  const [startFilter, setStartFilter] = useState("");
-  const [endFilter, setEndFilter] = useState("");
+  const [startFilter, setStartFilter] = useState(() => getCurrentMonthDateRange().start);
+  const [endFilter, setEndFilter] = useState(() => getCurrentMonthDateRange().end);
   const [searchFilter, setSearchFilter] = useState("");
   const [vehicleFilter, setVehicleFilter] = useState("todos");
   const [storeFilter, setStoreFilter] = useState("todas");
@@ -248,13 +238,6 @@ export default function ManutencoesPage() {
     const offset = source.getTimezoneOffset() * 60000;
     return new Date(source.getTime() - offset).toISOString().slice(0, 16);
   }
-
-  // Define período padrão = mês corrente
-  useEffect(() => {
-    const { start, end } = getCurrentMonthDateRange();
-    setStartFilter(start);
-    setEndFilter(end);
-  }, []);
 
   useEffect(() => {
     async function loadData() {
@@ -405,6 +388,7 @@ export default function ManutencoesPage() {
 
   async function handleCriarManutencao(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
@@ -481,10 +465,7 @@ export default function ManutencoesPage() {
       const nextWorkshopName = workshopName.trim() || null;
       const nextNotes = notes.trim() || null;
 
-      const newDoc = doc(collection(db, "maintenances"));
-      const batch = writeBatch(db);
-
-      batch.set(newDoc, {
+      const maintenanceId = await startMaintenance(db, user, {
         vehicleId: vehicle.id,
         vehiclePlate: vehicle.plate,
         vehicleModel: vehicle.model,
@@ -502,18 +483,10 @@ export default function ManutencoesPage() {
         endDate: null,
       });
 
-      // Veículo entra em manutenção
-      batch.update(doc(db, "vehicles", vehicle.id), {
-        status: "manutencao",
-        currentKm: odom,
-      });
-
-      await batch.commit();
-
       // Atualiza estados locais
       setMaintenances((prev) => [
         {
-          id: newDoc.id,
+          id: maintenanceId,
           vehicleId: vehicle.id,
           vehiclePlate: vehicle.plate,
           vehicleModel: vehicle.model,
@@ -543,16 +516,22 @@ export default function ManutencoesPage() {
 
       setFormOpen(false);
       resetForm();
-      setSuccessMsg("Manutencao registrada com sucesso.");
+      setSuccessMsg("Manutenção registrada com sucesso.");
+      showSuccess({ title: "Manutenção aberta!", description: "O veículo ficará indisponível para rotas até a conclusão do serviço.", details: [
+        { label: "Veículo", value: vehicle.plate + " · " + vehicle.model }, { label: "Serviço", value: normalizedType },
+        { label: "Oficina", value: nextWorkshopName || "Não informada" },
+        { label: "Custo", value: valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+      ] });
     } catch (error) {
       console.error("Erro ao registrar manutenção:", error);
-      setErrorMsg("Erro ao registrar manutenção. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao registrar manutenção. Tente novamente."));
     } finally {
       setSaving(false);
     }
   }
 
   async function confirmCompleteMaintenance() {
+    if (saving) return;
     if (!completingMaintenance || !user) return;
 
     try {
@@ -564,21 +543,7 @@ export default function ManutencoesPage() {
 
       setSaving(true);
       setErrorMsg("");
-      const nowISO = new Date().toISOString();
-      const batch = writeBatch(db);
-
-      batch.update(doc(db, "maintenances", completingMaintenance.id), {
-        status: "concluida",
-        endKm,
-        endDate: nowISO,
-      });
-
-      batch.update(doc(db, "vehicles", completingMaintenance.vehicleId), {
-        status: "disponivel",
-        currentKm: endKm,
-      });
-
-      await batch.commit();
+      const nowISO = await completeMaintenance(db, user, completingMaintenance.id, endKm);
 
       setMaintenances((prev) =>
         prev.map((item) =>
@@ -597,46 +562,31 @@ export default function ManutencoesPage() {
       );
 
       closeCompleteMaintenance();
-      setSuccessMsg("Manutencao concluida com sucesso.");
+      setSuccessMsg("Manutenção concluída com sucesso.");
+      showSuccess({ title: "Veículo liberado!", description: "A manutenção foi concluída. O veículo já pode iniciar uma nova rota.", details: [
+        { label: "Veículo", value: completingMaintenance.vehiclePlate },
+        { label: "Serviço", value: completingMaintenance.type }, { label: "KM final", value: endKm.toLocaleString("pt-BR") + " km" },
+      ] });
     } catch (error) {
       console.error("Erro ao concluir manutenção:", error);
-      setErrorMsg("Erro ao concluir manutencao. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao concluir manutencao. Tente novamente."));
     } finally {
       setSaving(false);
     }
   }
 
   async function confirmDeleteMaintenance() {
+    if (saving) return;
     if (!isAdmin || !deletingMaintenance) return;
 
     try {
       setSaving(true);
       setErrorMsg("");
-      const batch = writeBatch(db);
-      batch.delete(doc(db, "maintenances", deletingMaintenance.id));
-
-      const hasAnotherOpenMaintenance = maintenances.some(
-        (item) =>
-          item.id !== deletingMaintenance.id &&
-          item.vehicleId === deletingMaintenance.vehicleId &&
-          item.status === "em_andamento"
-      );
-
-      if (deletingMaintenance.status === "em_andamento" && !hasAnotherOpenMaintenance) {
-        batch.update(doc(db, "vehicles", deletingMaintenance.vehicleId), {
-          status: "disponivel",
-        });
-
-        setVehicles((prev) =>
-          prev.map((vehicle) =>
-            vehicle.id === deletingMaintenance.vehicleId
-              ? { ...vehicle, status: "disponivel" }
-              : vehicle
-          )
-        );
+      await deleteFleetRecord(db, user!, "maintenances", deletingMaintenance.id);
+      if (deletingMaintenance.status === "em_andamento") {
+        setVehicles((prev) => prev.map((vehicle) => vehicle.id === deletingMaintenance.vehicleId
+          ? { ...vehicle, status: "disponivel" } : vehicle));
       }
-
-      await batch.commit();
       setMaintenances((prev) =>
         prev.filter((item) => item.id !== deletingMaintenance.id)
       );
@@ -644,7 +594,7 @@ export default function ManutencoesPage() {
       setSuccessMsg("Manutencao excluida com sucesso.");
     } catch (error) {
       console.error("Erro ao excluir manutenção:", error);
-      setErrorMsg("Erro ao excluir manutencao. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao excluir manutencao. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -654,6 +604,7 @@ export default function ManutencoesPage() {
     e: React.FormEvent<HTMLFormElement>
   ) {
     e.preventDefault();
+    if (saving) return;
     if (!editingMaintenance || !user || !isAdmin) return;
 
     try {
@@ -726,9 +677,15 @@ export default function ManutencoesPage() {
           ? nextEndKm ?? nextOdometer
           : nextOdometer;
 
-      const confirmed = window.confirm(
-        `Confirmar ajuste administrativo desta manutencao?\n\nVeiculo: ${editingMaintenance.vehiclePlate}\nKM: ${previousVehicleKmReference} -> ${nextVehicleKmReference}\nMotivo: ${nextEditReason}`
-      );
+      const confirmed = await confirm({
+        title: "Salvar ajustes da manutenção?", confirmLabel: "Confirmar ajustes",
+        description: "Confira os dados do serviço. O motivo ficará registrado na auditoria.",
+        details: [
+          { label: "Veículo", value: editingMaintenance.vehiclePlate },
+          { label: "Quilometragem", value: previousVehicleKmReference + " → " + nextVehicleKmReference + " km" },
+          { label: "Serviço", value: nextType }, { label: "Motivo do ajuste", value: nextEditReason },
+        ],
+      });
 
       if (!confirmed) {
         return;
@@ -737,35 +694,14 @@ export default function ManutencoesPage() {
       setSaving(true);
 
       const updatedAt = new Date().toISOString();
-      const batch = writeBatch(db);
-
-      batch.update(doc(db, "maintenances", editingMaintenance.id), {
-        date: nextDate,
-        odometerKm: nextOdometer,
-        cost: nextCost,
-        type: nextType,
-        workshopName: nextWorkshopName,
-        notes: nextNotes,
-        endKm: editingMaintenance.status === "concluida" ? nextEndKm : null,
-        updatedAt,
-        updatedById: user.id,
-        updatedByName: user.name,
-        editReason: nextEditReason,
-      });
-
-      const vehicleUpdate: Record<string, unknown> = {};
-      const vehicle = vehicles.find((item) => item.id === editingMaintenance.vehicleId);
-      if ((vehicle?.currentKm ?? 0) < nextVehicleKmReference) {
-        vehicleUpdate.currentKm = nextVehicleKmReference;
-      } else if ((vehicle?.currentKm ?? null) === previousVehicleKmReference) {
-        vehicleUpdate.currentKm = nextVehicleKmReference;
-      }
-
-      if (Object.keys(vehicleUpdate).length > 0) {
-        batch.update(doc(db, "vehicles", editingMaintenance.vehicleId), vehicleUpdate);
-      }
-
-      await batch.commit();
+      const vehicleKm = await correctFleetRecord(db, user, "maintenances", editingMaintenance.id,
+        { ...editingMaintenance }, {
+          date: nextDate, odometerKm: nextOdometer, cost: nextCost, type: nextType,
+          workshopName: nextWorkshopName, notes: nextNotes,
+          endKm: editingMaintenance.status === "concluida" ? nextEndKm : null,
+          updatedAt, updatedById: user.id, updatedByName: user.name, editReason: nextEditReason,
+        });
+      const vehicleUpdate = { currentKm: vehicleKm };
 
       setMaintenances((prev) =>
         prev
@@ -806,7 +742,7 @@ export default function ManutencoesPage() {
       setSuccessMsg("Manutencao atualizada com sucesso.");
     } catch (error) {
       console.error("Erro ao editar manutenção:", error);
-      setErrorMsg("Erro ao atualizar manutencao. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao atualizar manutencao. Tente novamente."));
     } finally {
       setSaving(false);
     }
@@ -960,6 +896,7 @@ export default function ManutencoesPage() {
 
   return (
     <div className="app-page">
+      {operationDialogs}
       {/* Cabeçalho */}
       <PageHeader
         eyebrow="Disponibilidade da frota"
@@ -1190,93 +1127,18 @@ export default function ManutencoesPage() {
         </div>
       </Card>
 
-      {false && (
-      <Card className="app-panel-muted p-4 md:p-5">
-        <div className="flex flex-wrap gap-3 text-xs text-gray-300 mb-2">
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Registros no período:{" "}
-            <span className="font-semibold text-yellow-400">
-              {filteredMaintenances.length}
-            </span>
-          </span>
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Em andamento:{" "}
-            <span className="font-semibold text-sky-400">
-              {filteredEmAndamento.length}
-            </span>
-          </span>
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Concluídas:{" "}
-            <span className="font-semibold text-green-400">
-              {filteredConcluidas.length}
-            </span>
-          </span>
-          <span className="px-3 py-1 rounded-full bg-neutral-900 border border-neutral-700">
-            Total em manutenções:{" "}
-            <span className="font-semibold text-yellow-300">
-              R$ {totalGasto.toFixed(2)}
-            </span>
-          </span>
-        </div>
 
-        {/* Filtro de período */}
-        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-300 mt-1">
-          <span className="text-[11px] uppercase tracking-wide text-gray-400">
-            Filtro de período:
-          </span>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-gray-400">De</span>
-              <Input
-                type="date"
-                className="h-8 bg-neutral-950 border-neutral-700 text-gray-100 text-xs"
-                value={startFilter}
-                onChange={(e) => setStartFilter(e.target.value)}
-              />
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-gray-400">At?</span>
-              <Input
-                type="date"
-                className="h-8 bg-neutral-950 border-neutral-700 text-gray-100 text-xs"
-                value={endFilter}
-                onChange={(e) => setEndFilter(e.target.value)}
-              />
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8 border-yellow-500 text-yellow-300 hover:bg-yellow-500 hover:text-black text-[11px] font-semibold"
-              onClick={handleClearFilter}
-            >
-              Limpar filtro
-            </Button>
-          </div>
-
-          {startFilter && (
-            <span className="text-[11px] text-gray-400">
-              Período atual:{" "}
-              <span className="text-gray-200">
-                {formatFilterDateLabel(startFilter)}{" "}
-                {endFilter && "at? " + formatFilterDateLabel(endFilter)}
-              </span>
-            </span>
-          )}
-        </div>
-      </Card>
-
-      )}
 
       {/* Formulário */}
 
       <Dialog
         open={formOpen}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) closeNewMaintenanceDialog();
         }}
       >
-        <DialogContent className="max-h-[calc(100vh-2rem)] max-w-3xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="fleet-record-dialog max-h-[calc(100vh-2rem)] sm:max-w-3xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
           <div className="flex max-h-[calc(100vh-2rem)] flex-col">
             <DialogHeader className="shrink-0 border-b border-border px-6 py-5">
               <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
@@ -1284,149 +1146,33 @@ export default function ManutencoesPage() {
                 Nova manutencao
               </DialogTitle>
               <DialogDescription>
-                Abra uma ordem de manutencao com o mesmo fluxo direto e organizado das outras abas.
+                Descreva o serviço e a leitura de entrada para acompanhar a manutenção.
               </DialogDescription>
             </DialogHeader>
 
-            <form onSubmit={handleCriarManutencao} className="flex min-h-0 flex-1 flex-col">
-              <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-                <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Veiculo
-                    </label>
-                    <select
-                      className="app-select"
-                      value={vehicleId}
-                      onChange={(e) => handleChangeVehicle(e.target.value)}
-                    >
-                      <option value="">Selecione um veiculo...</option>
-                      {vehicles.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.plate} · {v.model} ({v.storeId})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Data e hora
-                    </label>
-                    <Input
-                      type="datetime-local"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      KM na entrada
-                    </label>
-                    <Input
-                      placeholder="Ex: 45230"
-                      value={odometerKm}
-                      onChange={(e) => setOdometerKm(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Tipo de manutencao
-                    </label>
-                    <Input
-                      placeholder="Ex: Revisao, freios, troca de oleo"
-                      value={type}
-                      onChange={(e) => setType(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Custo total (R$)
-                    </label>
-                    <Input
-                      placeholder="Ex: 350,00"
-                      value={cost}
-                      onChange={(e) => setCost(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Oficina / local
-                    </label>
-                    <Input
-                      placeholder="Nome da oficina"
-                      value={workshopName}
-                      onChange={(e) => setWorkshopName(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="md:col-span-2 2xl:col-span-3">
-                    <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                      Observacoes
-                    </label>
-                    <textarea
-                      className="app-textarea min-h-[110px]"
-                      placeholder="Detalhes da manutencao, pecas trocadas, prazo ou contexto da ordem."
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-2">
-                  <div className="app-panel-muted p-4">
-                    <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                      Veiculo selecionado
-                    </p>
-                    <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                      {selectedVehicle
-                        ? `${selectedVehicle.plate} · ${selectedVehicle.model}`
-                        : "Selecione um veiculo para abrir a ordem"}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {selectedVehicle
-                        ? `${selectedVehicle.storeId || "Loja nao informada"} · ${getVehicleStatusLabel(selectedVehicle.status)}`
-                        : "O sistema ja sugere o KM salvo no cadastro quando ele estiver disponivel."}
-                    </p>
-                  </div>
-
-                  <div className="app-panel-muted p-4">
-                    <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-                      Leitura operacional
-                    </p>
-                    <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">
-                      {selectedVehicle?.currentKm != null
-                        ? `${selectedVehicle.currentKm} km`
-                        : "KM nao informado"}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {selectedVehicle
-                        ? `${getResponsibleCoverageCount(selectedVehicle)} responsavel(is) vinculado(s) a este veiculo.`
-                        : "A manutencao muda a disponibilidade do veiculo para evitar uso indevido na operacao."}
-                    </p>
-                  </div>
-                </div>
-
-                {errorMsg ? (
-                  <p className="text-sm font-medium text-red-500 dark:text-red-300">
-                    {errorMsg}
-                  </p>
-                ) : null}
-              </div>
-
-              <DialogFooter className="shrink-0 border-t border-border bg-white px-6 py-4 dark:bg-[#08080a]">
-                <Button type="button" variant="destructive" onClick={closeNewMaintenanceDialog}>
-                  Cancelar
-                </Button>
-                <Button type="submit" disabled={saving}>
-                  {saving ? "Salvando..." : "Salvar manutencao"}
-                </Button>
-              </DialogFooter>
-            </form>
+            <FleetEntryForm
+              sections={[
+                { title: "Veículo e entrada", fields: [
+                  { name: "vehicle", label: "Veículo", type: "select", required: true, value: vehicleId, onChange: handleChangeVehicle,
+                    placeholder: "Selecione um veículo disponível", options: vehicles.filter((v) => v.status !== "em_rota" && v.status !== "manutencao").map((v) => ({ value: v.id, label: v.plate + " · " + v.model + " (" + v.storeId + ")" })) },
+                  { name: "date", label: "Data e hora", type: "datetime-local", required: true, value: date, onChange: setDate },
+                  { name: "km", label: "KM na entrada", required: true, value: odometerKm, onChange: setOdometerKm, inputMode: "decimal", placeholder: "Ex.: 45230" },
+                ] },
+                { title: "Serviço e custos", fields: [
+                  { name: "service", label: "Tipo de manutenção", required: true, value: type, onChange: setType, minLength: 3, placeholder: "Ex.: Revisão, freios ou troca de óleo" },
+                  { name: "cost", label: "Custo total (R$)", required: true, value: cost, onChange: setCost, inputMode: "decimal", placeholder: "Ex.: 350,00" },
+                  { name: "workshop", label: "Oficina / local", value: workshopName, onChange: setWorkshopName, placeholder: "Nome da oficina" },
+                  { name: "notes", label: "Observações", type: "textarea", value: notes, onChange: setNotes, placeholder: "Detalhes do serviço, peças e prazo previsto" },
+                ] },
+              ]}
+              summary={[
+                { label: "Veículo", value: selectedVehicle ? selectedVehicle.plate + " · " + selectedVehicle.model : "Selecione um veículo" },
+                { label: "Disponibilidade após o registro", value: "Em manutenção" },
+              ]}
+              note="O veículo ficará indisponível para rotas até a conclusão desta manutenção."
+              error={errorMsg} saving={saving} submitLabel="Abrir manutenção"
+              onSubmit={handleCriarManutencao} onCancel={closeNewMaintenanceDialog}
+            />
           </div>
         </DialogContent>
       </Dialog>
@@ -1434,10 +1180,11 @@ export default function ManutencoesPage() {
       <Dialog
         open={!!completingMaintenance}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) closeCompleteMaintenance();
         }}
       >
-        <DialogContent className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <CheckCircle2 className="h-5 w-5 text-green-500 dark:text-green-300" />
@@ -1449,53 +1196,32 @@ export default function ManutencoesPage() {
           </DialogHeader>
 
           {completingMaintenance ? (
-            <div className="space-y-4">
-              <div className="app-panel-muted p-4">
-                <p className="text-sm font-semibold text-slate-950 dark:text-white">
-                  {completingMaintenance.vehiclePlate} · {completingMaintenance.vehicleModel}
-                </p>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Entrada em {completingMaintenance.odometerKm} km · {completingMaintenance.type}
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">
-                  KM final
-                </label>
-                <Input
-                  value={completeEndKmInput}
-                  onChange={(e) => setCompleteEndKmInput(e.target.value)}
-                  placeholder="Informe o KM de saida"
-                />
-              </div>
-
-              {errorMsg ? (
-                <p className="text-sm font-medium text-red-500 dark:text-red-300">
-                  {errorMsg}
-                </p>
-              ) : null}
-
-              <DialogFooter>
-                <Button type="button" variant="destructive" onClick={closeCompleteMaintenance}>
-                  Cancelar
-                </Button>
-                <Button type="button" className="bg-emerald-600 hover:bg-emerald-500 text-white" onClick={confirmCompleteMaintenance} disabled={saving}>
-                  {saving ? "Concluindo..." : "Concluir"}
-                </Button>
-              </DialogFooter>
-            </div>
+            <FleetEntryForm padded={false}
+              sections={[{ title: "Liberação do veículo", fields: [
+                { name: "endKm", label: "KM final", required: true, inputMode: "decimal", value: completeEndKmInput, onChange: setCompleteEndKmInput, placeholder: "Leitura do hodômetro na saída", hint: "A leitura não pode ser menor que o KM de entrada." },
+              ] }]}
+              summary={[
+                { label: "Veículo", value: completingMaintenance.vehiclePlate + " · " + completingMaintenance.vehicleModel },
+                { label: "Serviço", value: completingMaintenance.type },
+                { label: "KM de entrada", value: completingMaintenance.odometerKm.toLocaleString("pt-BR") + " km" },
+              ]}
+              note="A conclusão libera o veículo para novas rotas e atualiza a quilometragem."
+              error={errorMsg} saving={saving} submitLabel="Concluir manutenção" cancelLabel="Voltar"
+              onSubmit={(event) => { event.preventDefault(); void confirmCompleteMaintenance(); }} onCancel={closeCompleteMaintenance}
+            />
           ) : null}
+
         </DialogContent>
       </Dialog>
 
       <Dialog
         open={!!deletingMaintenance}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) closeDeleteMaintenance();
         }}
       >
-        <DialogContent className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <Trash2 className="h-5 w-5 text-red-500 dark:text-red-300" />
@@ -1524,7 +1250,7 @@ export default function ManutencoesPage() {
               ) : null}
 
               <DialogFooter>
-                <Button type="button" variant="destructive" onClick={closeDeleteMaintenance}>
+                <Button type="button" variant="outline" onClick={closeDeleteMaintenance} disabled={saving}>
                   Cancelar
                 </Button>
                 <Button
@@ -1544,10 +1270,11 @@ export default function ManutencoesPage() {
       <Dialog
         open={!!editingMaintenance}
         onOpenChange={(open) => {
+          if (saving) return;
           if (!open) closeEditMaintenance();
         }}
       >
-        <DialogContent className="max-h-[calc(100vh-2rem)] max-w-3xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="fleet-record-dialog max-h-[calc(100vh-2rem)] sm:max-w-3xl overflow-hidden border-blue-100 bg-white p-0 dark:border-yellow-400/10 dark:bg-[#08080a]">
           <div className="flex max-h-[calc(100vh-2rem)] flex-col">
             <DialogHeader className="shrink-0 border-b border-border px-6 py-5">
               <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
@@ -1709,7 +1436,7 @@ export default function ManutencoesPage() {
                 </div>
 
                 <DialogFooter className="shrink-0 border-t border-border bg-white px-6 py-4 dark:bg-[#08080a]">
-                  <Button type="button" variant="destructive" onClick={closeEditMaintenance}>
+                  <Button type="button" variant="outline" onClick={closeEditMaintenance} disabled={saving}>
                     Cancelar
                   </Button>
                   <Button type="submit" disabled={saving}>
@@ -1722,139 +1449,7 @@ export default function ManutencoesPage() {
         </DialogContent>
       </Dialog>
 
-      {false && formOpen && (
-        <Card className="app-panel p-4 md:p-5">
-          <h2 className="text-lg font-semibold text-yellow-400 mb-3">
-            Registrar nova manutenção
-          </h2>
 
-          <form onSubmit={handleCriarManutencao} className="space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Veículo
-                </label>
-                <select
-                  className="w-full rounded-md bg-neutral-950 border border-neutral-700 px-3 py-2 text-sm text-gray-100"
-                  value={vehicleId}
-                  onChange={(e) => handleChangeVehicle(e.target.value)}
-                >
-                  <option value="">Selecione um veículo...</option>
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.plate} · {v.model} ({v.storeId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Data (opcional)
-                </label>
-                <Input
-                  type="datetime-local"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  KM na entrada
-                </label>
-                <Input
-                  placeholder="Ex: 45230"
-                  value={odometerKm}
-                  onChange={(e) => setOdometerKm(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Tipo de manutenção
-                </label>
-                <Input
-                  placeholder="Ex: Troca de ?leo, revisão, freios..."
-                  value={type}
-                  onChange={(e) => setType(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Custo total (R$)
-                </label>
-                <Input
-                  placeholder="Ex: 350,00"
-                  value={cost}
-                  onChange={(e) => setCost(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-gray-400 mb-1">
-                  Oficina / Local (opcional)
-                </label>
-                <Input
-                  placeholder="Nome da oficina"
-                  value={workshopName}
-                  onChange={(e) => setWorkshopName(e.target.value)}
-                  className="bg-neutral-950 border-neutral-700 text-gray-100 placeholder:text-gray-500"
-                />
-              </div>
-
-              <div className="md:col-span-2 lg:col-span-3">
-                <label className="block text-xs text-gray-400 mb-1">
-                  Observações (opcional)
-                </label>
-                <textarea
-                  className="w-full rounded-md bg-neutral-950 border border-neutral-700 px-3 py-2 text-sm text-gray-100 min-h-[80px] placeholder:text-gray-500"
-                  placeholder="Detalhes da manutenção, peças trocadas, etc."
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-              </div>
-            </div>
-
-            {errorMsg && (
-              <p className="text-sm text-red-400 font-medium mt-1">
-                {errorMsg}
-              </p>
-            )}
-            {successMsg && (
-              <p className="text-sm text-green-400 font-medium mt-1">
-                {successMsg}
-              </p>
-            )}
-
-            <div className="flex items-center gap-2 pt-2">
-              <Button
-                type="submit"
-                disabled={saving}
-                className="bg-yellow-500 hover:bg-yellow-400 text-black font-semibold"
-              >
-                {saving ? "Salvando..." : "Salvar manutenção"}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="border-neutral-700 text-gray-300 hover:bg-neutral-800 text-sm"
-                onClick={() => {
-                  setFormOpen(false);
-                  resetForm();
-                }}
-              >
-                Cancelar
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
 
       {/* Lista Em andamento */}
       <Card className="app-panel gap-0 overflow-hidden py-0">
@@ -1964,10 +1559,9 @@ export default function ManutencoesPage() {
                   ) : null}
 
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <ActionIconButton
-                      action="complete"
-                      onClick={() => openCompleteMaintenance(m)}
-                    />
+                    {(isAdmin || vehicles.some((v) => v.id === m.vehicleId)) && (
+                      <ActionIconButton action="complete" onClick={() => openCompleteMaintenance(m)} />
+                    )}
                     {isAdmin ? (
                       <>
                         <ActionIconButton
@@ -2025,10 +1619,9 @@ export default function ManutencoesPage() {
                     </td>
                     <td>
                       <div className="flex flex-wrap justify-end gap-2">
-                        <ActionIconButton
-                          action="complete"
-                          onClick={() => openCompleteMaintenance(m)}
-                        />
+                        {(isAdmin || vehicles.some((v) => v.id === m.vehicleId)) && (
+                      <ActionIconButton action="complete" onClick={() => openCompleteMaintenance(m)} />
+                    )}
                         {isAdmin && (
                           <>
                             <ActionIconButton

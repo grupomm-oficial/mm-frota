@@ -14,10 +14,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="pt-br" className="dark" suppressHydrationWarning>
+    <html lang="pt-br" suppressHydrationWarning>
       <body>
         <ThemeProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            {process.env.NEXT_PUBLIC_MM_FROTA_EMULATOR === "1" && (
+              <div role="status" className="sticky top-0 z-[100] bg-amber-300 px-3 py-2 text-center text-xs font-bold text-slate-950">
+                HOMOLOGAÇÃO — Dados fictícios. Nenhuma alteração na frota real.
+              </div>
+            )}
+            {children}
+          </AuthProvider>
         </ThemeProvider>
       </body>
     </html>

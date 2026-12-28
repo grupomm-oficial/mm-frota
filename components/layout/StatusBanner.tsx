@@ -33,8 +33,10 @@ export function StatusBanner({
 
   return (
     <div
+      role={tone === "error" ? "alert" : "status"}
+      aria-live={tone === "error" ? "assertive" : "polite"}
       className={cn(
-        "app-fade-up rounded-[22px] border px-4 py-3.5 text-sm font-medium shadow-[0_10px_24px_rgba(15,23,42,0.04)]",
+        "fleet-status-banner app-fade-up rounded-xl border px-4 py-3.5 text-sm font-medium shadow-[0_10px_24px_rgba(15,23,42,0.04)]",
         toneClasses[tone],
         className
       )}

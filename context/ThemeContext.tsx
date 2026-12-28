@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 type ThemeMode = "light" | "dark";
 
@@ -22,10 +16,10 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 function getStoredTheme(): ThemeMode {
   if (typeof window === "undefined") {
-    return "dark";
+    return "light";
   }
 
-  return window.localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark";
+  return window.localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light";
 }
 
 function applyTheme(theme: ThemeMode) {
@@ -56,14 +50,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       },
       toggleTheme: () => {
         setThemeState((currentTheme) =>
-          currentTheme === "light" ? "dark" : "light"
+          currentTheme === "light" ? "dark" : "light",
         );
       },
     }),
-    [theme]
+    [theme],
   );
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
+  );
 }
 
 export function useTheme() {

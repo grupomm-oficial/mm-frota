@@ -1,5 +1,8 @@
 "use client";
 
+import { updateVehicleRegistration, fleetErrorMessage } from "@/lib/fleet-operations";
+
+
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
 import {
@@ -8,7 +11,6 @@ import {
   deleteDoc,
   doc,
   getDocs,
-  updateDoc,
 } from "firebase/firestore";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
@@ -454,7 +456,7 @@ export default function VeiculosPage() {
         storeId: item.storeId,
       }));
       const primaryResponsible = selectedUsers[0];
-      const kmValue = parsedKm.value ?? null;
+      const kmValue = parsedKm.value ?? 0;
 
       const docRef = await addDoc(collection(db, "vehicles"), {
         plate: normalizedPlate,
@@ -465,6 +467,7 @@ export default function VeiculosPage() {
         responsibleUserId: primaryResponsible.id,
         responsibleUserName: primaryResponsible.name,
         status: "disponivel" as VehicleStatus,
+        operationsVersion: 1, activeRouteId: null, activeMaintenanceId: null,
         currentKm: kmValue,
         active: true,
       });
@@ -575,7 +578,7 @@ export default function VeiculosPage() {
       const primaryResponsible = selectedUsers[0];
       const kmValue = parsedKm.value ?? null;
 
-      await updateDoc(doc(db, "vehicles", editingVehicle.id), {
+      await updateVehicleRegistration(db, editingVehicle.id, {
         plate: normalizedPlate,
         model: model.trim(),
         storeId: resolvedStoreId,
@@ -610,7 +613,7 @@ export default function VeiculosPage() {
       setSuccessMsg("Veiculo atualizado com sucesso.");
     } catch (error) {
       console.error("Erro ao atualizar veiculo:", error);
-      setErrorMsg("Erro ao atualizar veiculo. Tente novamente.");
+      setErrorMsg(fleetErrorMessage(error, "Erro ao atualizar veiculo. Tente novamente."));
     } finally {
       setSaving(false);
     }

@@ -383,7 +383,7 @@ export function getRouteDistanceKm(route: ReportRouteRecord) {
   return 0;
 }
 
-export function getRouteReferenceDate(route: ReportRouteRecord) {
+export function getRouteReferenceDate(route: Pick<ReportRouteRecord, "status" | "canceledAt" | "endAt" | "startAt">) {
   if (route.status === "cancelada") {
     return route.canceledAt ?? route.endAt ?? route.startAt ?? null;
   }
@@ -748,7 +748,7 @@ export function buildReportAnalytics({
       driverRow.cancelledRoutes += 1;
     }
 
-    const storeKey = vehicle.storeId || route.storeId || "Sem loja";
+    const storeKey = route.storeId?.trim() || vehicle.storeId || "Sem loja";
     const storeRow = ensureStoreRow(storeKey);
     storeRow.km += distance;
     storeRow.routesCount += 1;
@@ -798,7 +798,7 @@ export function buildReportAnalytics({
     responsibleRow.fuelCost += safeNumber(refuel.totalCost);
     responsibleRow.vehicleSet.add(vehicleKey);
 
-    const storeKey = vehicle.storeId || refuel.storeId || "Sem loja";
+    const storeKey = refuel.storeId?.trim() || vehicle.storeId || "Sem loja";
     const storeRow = ensureStoreRow(storeKey);
     storeRow.refuelsCount += 1;
     storeRow.liters += safeNumber(refuel.liters);
@@ -849,7 +849,7 @@ export function buildReportAnalytics({
     responsibleRow.maintenanceCost += safeNumber(maintenance.cost);
     responsibleRow.vehicleSet.add(vehicleKey);
 
-    const storeKey = vehicle.storeId || maintenance.storeId || "Sem loja";
+    const storeKey = maintenance.storeId?.trim() || vehicle.storeId || "Sem loja";
     const storeRow = ensureStoreRow(storeKey);
     storeRow.maintenancesCount += 1;
     storeRow.maintenanceCost += safeNumber(maintenance.cost);

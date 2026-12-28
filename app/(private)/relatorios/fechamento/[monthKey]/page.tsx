@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
+import { getClosingVersions, type ClosingVersion } from "@/lib/monthly-closing";
 import {
   collection,
   doc,
@@ -55,6 +56,7 @@ import {
 } from "@/lib/firestore-access";
 
 interface MonthlySummaryDocument {
+  revision: number;
   monthKey: string;
   year: number;
   month: number;
@@ -181,6 +183,8 @@ export default function MonthlyClosingPage() {
   const router = useRouter();
   const { user } = useAuth();
 
+  const [versions, setVersions] = useState<ClosingVersion[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState("");
   const [summaryDoc, setSummaryDoc] = useState<MonthlySummaryDocument | null>(null);
   const [vehicles, setVehicles] = useState<ReportVehicleRecord[]>([]);
   const [routes, setRoutes] = useState<ReportRouteRecord[]>([]);
@@ -224,12 +228,22 @@ export default function MonthlyClosingPage() {
             : null;
 
         setSummaryDoc({
+          revision: Number(summaryData.revision ?? 0),
           monthKey: summaryData.monthKey ?? monthKey,
           year: Number(summaryData.year ?? 0),
           month: Number(summaryData.month ?? 0),
           createdAt: createdAtDate ? createdAtDate.toISOString() : null,
         });
 
+        if (summaryData.revision > 0) {
+          const saved = await getClosingVersions(db, monthKey);
+          if (!saved.some((row) => row.id === summaryData.versionId && row.revision === summaryData.revision)) throw new Error("Versão de fechamento indisponível.");
+          setVersions(saved);
+          setSelectedVersionId(summaryData.versionId);
+          return;
+        }
+        setVersions([]);
+        setSelectedVersionId("");
         const vehicleDocs = await getVehicleDocsForUser(db, user);
         const allVehicles: ReportVehicleRecord[] = vehicleDocs.map((docItem) => {
           const data = docItem.data();
@@ -410,16 +424,17 @@ export default function MonthlyClosingPage() {
     loadData();
   }, [user, monthKey, isAdmin, router]);
 
+  const selectedVersion = versions.find((version) => version.id === selectedVersionId);
   const analytics = useMemo(
     () =>
-      buildReportAnalytics({
+      selectedVersion?.analytics ?? buildReportAnalytics({
         monthKey,
         routes,
         refuels,
         maintenances,
         vehicles,
       }),
-    [monthKey, routes, refuels, maintenances, vehicles]
+    [monthKey, routes, refuels, maintenances, vehicles, selectedVersion]
   );
 
   const topVehicles = analytics.vehicleRows.filter((item) => item.hasActivity);
@@ -451,7 +466,7 @@ export default function MonthlyClosingPage() {
       pdf.setTextColor(100, 116, 139);
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(9);
-      pdf.text(`Gerado em ${new Date().toLocaleString("pt-BR")}`, 14, 21);
+      pdf.text(selectedVersion ? "Versão " + selectedVersion.revision + " - salva em " + (selectedVersion.createdAt ? new Date(selectedVersion.createdAt).toLocaleString("pt-BR") : "-") : "Legado - dados atuais", 14, 21);
 
       let cursorY = 34;
       const summaryLines = [
@@ -570,7 +585,7 @@ export default function MonthlyClosingPage() {
         margin: { left: 14, right: 14 },
       });
 
-      pdf.save(`fechamento-${monthKey}.pdf`);
+      pdf.save("fechamento-" + monthKey + (selectedVersion ? "-v" + selectedVersion.revision : "-legado") + ".pdf");
     } catch (error) {
       console.error("Erro ao gerar PDF:", error);
       setErrorMsg("Não foi possível gerar o PDF deste fechamento.");
@@ -658,10 +673,10 @@ export default function MonthlyClosingPage() {
               <span className="h-2 w-2 rounded-full bg-yellow-300" />
               Periodo: {monthBounds.startDate} ate {monthBounds.endDate}
             </span>
-            {summaryDoc?.createdAt ? (
+            {(selectedVersion?.createdAt || summaryDoc?.createdAt) ? (
               <span className="app-chip">
                 <span className="h-2 w-2 rounded-full bg-sky-300" />
-                Gerado em {new Date(summaryDoc.createdAt).toLocaleString('pt-BR')}
+                Gerado em {new Date(selectedVersion?.createdAt || summaryDoc?.createdAt || '').toLocaleString('pt-BR')}
               </span>
             ) : null}
             <span className="app-chip">
@@ -672,6 +687,16 @@ export default function MonthlyClosingPage() {
         }
       />
 
+      {selectedVersion ? (
+        <Card className="p-4 space-y-2">
+          <label htmlFor="closing-version" className="text-sm font-semibold">Versão do fechamento</label>
+          <select id="closing-version" className="app-select" value={selectedVersionId} onChange={(event) => setSelectedVersionId(event.target.value)}>
+            {versions.map((version) => <option key={version.id} value={version.id}>Versão {version.revision} — {version.createdAt ? new Date(version.createdAt).toLocaleString("pt-BR") : ""}</option>)}
+          </select>
+          <p className="text-sm text-muted-foreground">{selectedVersion.actorName} · {selectedVersion.reason}</p>
+          <p className="text-xs text-muted-foreground">Valores congelados nesta versão; novos lançamentos não alteram este relatório.</p>
+        </Card>
+      ) : <StatusBanner tone="info">Fechamento legado: este relatório usa os dados atuais. Salve uma nova versão para preservar os valores.</StatusBanner>}
       <Card className={reportPanelWideClass}>
         <div className="grid gap-3 md:grid-cols-3">
           <div className="app-inline-stat p-4">
