@@ -1,0 +1,25 @@
+name: Atualizar dependencias (homologacao)
+on:
+  push:
+    branches: ['homologacao/mm-frota-20261228']
+    paths: ['.github/workflows/dependency-refresh.yml']
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Atualizar lockfile sem mudancas forcadas
+        shell: bash
+        run: |
+          npm audit fix --package-lock-only --ignore-scripts --no-fund || true
+          npm audit --json > audit-result.json || true
+          node -e 'const fs=require("fs"); const z=require("zlib"); const data=JSON.stringify({"package.json":fs.readFileSync("package.json","utf8"),"package-lock.json":fs.readFileSync("package-lock.json","utf8"),audit:JSON.parse(fs.readFileSync("audit-result.json","utf8"))}); const b64=z.gzipSync(data).toString("base64"); for(let i=0;i<b64.length;i+=1000)console.log("LOCK_BUNDLE:"+b64.slice(i,i+1000));'
