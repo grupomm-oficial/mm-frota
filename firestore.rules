@@ -406,6 +406,22 @@ service cloud.firestore {
         (data.status == "em_andamento" ||
           (vehicle.get("activeRouteId", null) != routeId && driver.get("activeRouteId", null) != routeId));
     }
+    function routeUpdateAllowed(routeId) {
+      let previous = resource.data;
+      let next = request.resource.data;
+      let sameStatus = next.status == previous.status;
+      let admin = isAdmin();
+      let closing = previous.status == "em_andamento" && next.status in ["finalizada", "cancelada"];
+      return validRoute(next) && preservesRecordVehicleStore() &&
+        (previous.status != "em_andamento" ||
+          (closing && admin && next.driverId == previous.driverId) ||
+          matchesLinkedVehicleStore(next)) &&
+        routeLocksMatch(routeId, next) && hasAudit("routes", routeId, previous, next) &&
+        (!closing || next.status != "finalizada" || next.endKm >= linkedVehicleKm(previous)) &&
+        ((sameStatus && admin && routeAdminCorrectionAllowed()) ||
+          (routeOperationalUpdateOnly() && (admin || isResponsibleIn(previous) || canOperateLinkedVehicle(previous)) &&
+            (sameStatus || previous.status == "em_andamento")));
+    }
     function validMaintenance(data) {
       return hasStore(data) && positive(data.odometerKm) && positive(data.cost) &&
         hasNonEmptyString(data.type) && data.date is string &&
@@ -538,17 +554,7 @@ service cloud.firestore {
         linkedVehicleData(request.resource.data).status == "disponivel" &&
         request.resource.data.startKm >= linkedVehicleKm(request.resource.data) &&
         routeLocksMatch(routeId, request.resource.data) && hasAudit("routes", routeId, null, request.resource.data);
-      allow update: if validRoute(request.resource.data) && preservesRecordVehicleStore() &&
-        (resource.data.status != "em_andamento" || matchesLinkedVehicleStore(request.resource.data) ||
-          (isAdmin() && request.resource.data.status in ["finalizada", "cancelada"] &&
-            request.resource.data.driverId == resource.data.driverId)) &&
-        routeLocksMatch(routeId, request.resource.data) &&
-        hasAudit("routes", routeId, resource.data, request.resource.data) &&
-        (resource.data.status != "em_andamento" || request.resource.data.status != "finalizada" ||
-          request.resource.data.endKm >= linkedVehicleKm(resource.data)) &&
-        ((isAdmin() && routeAdminCorrectionAllowed() && request.resource.data.status == resource.data.status) ||
-          (routeOperationalUpdateOnly() && (isResponsibleIn(resource.data) || canOperateLinkedVehicle(resource.data)) &&
-            (request.resource.data.status == resource.data.status || resource.data.status == "em_andamento")));
+      allow update: if routeUpdateAllowed(routeId);
       allow delete: if isAdmin() && hasAudit("routes", routeId, resource.data, null) &&
         (resource.data.status != "em_andamento" ||
           (getAfter(/databases/$(database)/documents/vehicles/$(resource.data.vehicleId)).data.get("activeRouteId", null) != routeId &&
