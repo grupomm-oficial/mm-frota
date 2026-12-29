@@ -1,0 +1,41 @@
+name: Supabase - contrato de migracao
+on:
+  push:
+    branches: [homologacao/supabase-mm-frota]
+  pull_request:
+    branches: [homologacao/supabase-mm-frota]
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture-only-local-ci
+          POSTGRES_DB: mm_frota_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mm_frota_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - run: node --test scripts/supabase/migration-contract.test.mjs
+      - name: PostgreSQL isolado (somente dados ficticios)
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: fixture-only-local-ci
+          PGDATABASE: mm_frota_fixture
+        run: |
+          psql -v ON_ERROR_STOP=1 -c 'create role anon; create role authenticated; create role service_role bypassrls;'
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/archive-schema-draft.sql
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/archive-schema-test.sql
