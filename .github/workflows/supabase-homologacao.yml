@@ -28,6 +28,8 @@ jobs:
         with:
           node-version: 24
       - run: node --test scripts/supabase/migration-contract.test.mjs
+      - run: npm ci
+      - run: npx --no-install tsx --test scripts/supabase/report-integration.test.ts
       - name: PostgreSQL isolado (somente dados ficticios)
         env:
           PGHOST: 127.0.0.1
@@ -42,4 +44,20 @@ jobs:
           psql -v ON_ERROR_STOP=1 -c "create schema auth; grant usage on schema auth to authenticated; create function auth.jwt() returns jsonb language sql stable as \$\$ select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb \$\$;"
           psql -v ON_ERROR_STOP=1 -f docs/supabase/operational-schema-draft.sql
           psql -v ON_ERROR_STOP=1 -f docs/supabase/operational-schema-test.sql
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/report-api-draft.sql
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/report-api-test.sql
+          psql -v ON_ERROR_STOP=1 -c "create role fixture_gateway login noinherit password 'fixture-only-gateway'; grant anon, authenticated to fixture_gateway;"
+          docker run --detach --name mm-frota-postgrest --network host \
+            -e PGRST_DB_URI=postgres://fixture_gateway:fixture-only-gateway@127.0.0.1:5432/mm_frota_fixture \
+            -e PGRST_DB_SCHEMAS=mm_frota_api -e PGRST_DB_ANON_ROLE=anon \
+            -e PGRST_SERVER_PORT=3099 -e PGRST_JWT_SECRET=fixture-only-ci-secret-never-use-in-production-2026 \
+            ghcr.io/postgrest/postgrest:v16.8
+          for attempt in $(seq 1 30); do
+            if curl --silent --output /dev/null --max-time 2 http://127.0.0.1:3099/; then break; fi
+            sleep 1
+          done
+          MM_FROTA_FIXTURE_HTTP=1 npx --no-install tsx --test scripts/supabase/report-integration.test.ts
           bash scripts/supabase/concurrency-fixtures.sh
+      - name: Stop fixture gateway
+        if: always()
+        run: docker rm -f mm-frota-postgrest || true
