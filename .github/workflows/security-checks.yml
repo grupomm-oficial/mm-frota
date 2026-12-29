@@ -24,5 +24,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: Simulação de rotina e exportação fictícia
+        run: npx -y firebase-tools@15.34.1 emulators:exec --config firebase.test.json --only auth,firestore --project demo-mm-frota --export-on-exit="$RUNNER_TEMP/mm-frota-demo-export" "npx tsx scripts/simulate-fleet.ts"
+      - name: Ensaio de restauração em emuladores novos
+        run: npx -y firebase-tools@15.34.1 emulators:exec --config firebase.test.json --only auth,firestore --project demo-mm-frota --import="$RUNNER_TEMP/mm-frota-demo-export" "npx tsx scripts/simulate-fleet.ts --verify"
       - run: npm audit --audit-level=moderate
       - run: npm run build
