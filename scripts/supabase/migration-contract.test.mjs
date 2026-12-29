@@ -24,6 +24,13 @@ test("manifest independent of document or map-field order", () => {
   assert.deepEqual(buildArchive(sample).manifest, buildArchive(reordered).manifest);
 });
 
+test("recognizes legacy username index without exposing its contents", () => {
+  const { rows, manifest } = buildArchive([{ path: "usernames/fixture-login", fields: map([["userId", "fixture-user"], ["email", "fixture@example.invalid"]]) }]);
+  assert.equal(manifest.total, 1);
+  assert.deepEqual(manifest.unclassified_collections, []);
+  assert.equal(rows[0].document_id, "fixture-login");
+});
+
 test("detects missing, modified, duplicate or incorrectly linked records", () => {
   const { rows } = buildArchive(sample);
   assert.throws(() => verifyArchive(sample, rows.slice(1)), /ARCHIVE_COUNT_MISMATCH/);

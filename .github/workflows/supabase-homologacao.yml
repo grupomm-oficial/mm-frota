@@ -39,3 +39,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -c 'create role anon; create role authenticated; create role service_role bypassrls;'
           psql -v ON_ERROR_STOP=1 -f docs/supabase/archive-schema-draft.sql
           psql -v ON_ERROR_STOP=1 -f docs/supabase/archive-schema-test.sql
+          psql -v ON_ERROR_STOP=1 -c "create schema auth; grant usage on schema auth to authenticated; create function auth.jwt() returns jsonb language sql stable as \$\$ select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb \$\$;"
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/operational-schema-draft.sql
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/operational-schema-test.sql
+          bash scripts/supabase/concurrency-fixtures.sh

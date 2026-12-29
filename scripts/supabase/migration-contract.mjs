@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 // Pure conversion of already-decoded, typed source documents. No network,
 // credentials, database writes or access to local backup files.
-const knownRoots = new Set(["users", "vehicles", "drivers", "routes", "fuelings", "maintenances", "monthlySummaries", "auditLogs", "stores"]);
+const knownRoots = new Set(["users", "usernames", "vehicles", "drivers", "routes", "fuelings", "maintenances", "monthlySummaries", "auditLogs", "stores"]);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const sha256 = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
