@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
+import { useOperationLock } from "@/components/fleet/useOperationLock";
 import { createFueling, correctFleetRecord, deleteFleetRecord, fleetErrorMessage } from "@/lib/fleet-operations";
 import {
   collection,
@@ -180,7 +181,7 @@ export default function AbastecimentosPage() {
 
   // Form
   const [formOpen, setFormOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const { saving, beginSaving, endSaving } = useOperationLock();
   const [vehicleId, setVehicleId] = useState("");
   const [date, setDate] = useState("");
   const [odometerKm, setOdometerKm] = useState("");
@@ -352,10 +353,10 @@ export default function AbastecimentosPage() {
   async function handleSalvarAbastecimento(e: React.FormEvent) {
     e.preventDefault();
     if (saving) return;
+    if (!beginSaving()) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
-      setSaving(true);
 
       if (!vehicleId || !odometerKm || !totalValue || !pricePerL) {
         setErrorMsg("Selecione veículo e preencha km, valor total e valor por litro.");
@@ -478,7 +479,7 @@ export default function AbastecimentosPage() {
       console.error("Erro ao registrar abastecimento:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao registrar abastecimento. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -486,7 +487,9 @@ export default function AbastecimentosPage() {
     if (saving) return;
     if (!isAdmin || !deletingFueling) return;
 
+    if (!beginSaving()) return;
     try {
+      setErrorMsg("");
       await deleteFleetRecord(db, user!, "fuelings", deletingFueling.id);
       setFuelings((prev) =>
         prev.filter((item) => item.id !== deletingFueling.id)
@@ -496,6 +499,8 @@ export default function AbastecimentosPage() {
     } catch (error) {
       console.error("Erro ao excluir abastecimento:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao excluir abastecimento. Tente novamente."));
+    } finally {
+      endSaving();
     }
   }
 
@@ -506,6 +511,7 @@ export default function AbastecimentosPage() {
     if (saving) return;
     if (!editingFueling || !user || !isAdmin) return;
 
+    if (!beginSaving()) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
@@ -574,8 +580,6 @@ export default function AbastecimentosPage() {
         return;
       }
 
-      setSaving(true);
-
       const updatedAt = new Date().toISOString();
       const syncedVehicleKm = await correctFleetRecord(db, user, "fuelings", editingFueling.id,
         { ...editingFueling }, {
@@ -624,7 +628,7 @@ export default function AbastecimentosPage() {
       console.error("Erro ao atualizar abastecimento:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao atualizar abastecimento. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 

@@ -118,14 +118,14 @@ function formatKm(value?: number) {
 
 function getStatusBadgeClasses(status: VehicleStatus) {
   if (status === "disponivel") {
-    return "border-emerald-500/35 bg-emerald-500/12 text-emerald-300";
+    return "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300";
   }
 
   if (status === "em_rota") {
     return "border-sky-500/35 bg-sky-500/12 text-sky-300";
   }
 
-  return "border-yellow-500/35 bg-yellow-500/12 text-yellow-300";
+  return "border-yellow-500/35 bg-yellow-500/12 text-amber-700 dark:text-yellow-300";
 }
 
 function getStatusLabel(status: VehicleStatus) {
@@ -763,7 +763,7 @@ export default function VeiculosPage() {
     <div className="app-page">
       <PageHeader
         eyebrow="Gestao da frota"
-        title="Veiculos do Grupo MM"
+        title="Veículos do Grupo MM"
         description="Placas, lojas, responsaveis e status em uma leitura mais direta."
         icon={Truck}
         badges={
@@ -834,7 +834,7 @@ export default function VeiculosPage() {
         <div className="app-toolbar-head">
           <div className="space-y-1.5">
             <p className="app-kicker">Busca e filtros</p>
-            <h2 className="app-toolbar-title">Encontre a frota certa com rapidez</h2>
+            <h2 className="app-toolbar-title">Buscar veículos</h2>
             <p className="app-toolbar-copy">
               Placa, modelo, loja, responsavel e status.
             </p>
@@ -1279,7 +1279,7 @@ export default function VeiculosPage() {
                             type="button"
                             variant="outline"
                             size="icon"
-                            className="h-11 w-11 border-red-500/35 text-red-200 hover:bg-red-500/10"
+                            className="h-11 w-11 border-red-500/35 text-red-700 dark:text-red-200 hover:bg-red-500/10"
                             onClick={() => removeResponsibleField(index)}
                           >
                             <Trash2 className="h-4 w-4" />
@@ -1331,7 +1331,7 @@ export default function VeiculosPage() {
                 ) : null}
 
                 {errorMsg ? (
-                  <div className="rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                  <div className="rounded-2xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-200">
                     {errorMsg}
                   </div>
                 ) : null}

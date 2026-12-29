@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit --incremental false",
-    "test:unit": "tsx --test tests/reporting.test.ts",
+    "test:unit": "tsx --test tests/reporting.test.ts tests/route-closing-review.test.ts tests/operation-gate.test.ts",
     "test": "npx -y firebase-tools@15.34.1 emulators:exec --config firebase.test.json --only auth,firestore --project demo-mm-frota \"tsx --test --test-concurrency=1 tests/*.test.ts\"",
     "prepare:fleet": "node scripts/prepare-fleet.mjs",
     "homologacao": "npx -y firebase-tools@15.34.1 emulators:exec --config firebase.test.json --only auth,firestore --project demo-mm-frota \"node scripts/run-homologacao.mjs\"",

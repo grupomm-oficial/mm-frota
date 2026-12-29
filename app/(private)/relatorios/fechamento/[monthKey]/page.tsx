@@ -731,7 +731,7 @@ export default function MonthlyClosingPage() {
           value={formatCurrency(analytics.overview.totalCost)}
           helper="Combustível e manutenção no mês fechado."
           icon={FileText}
-          accent="border-amber-400/20 bg-amber-500/10 text-amber-300"
+          accent="border-amber-400/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
         />
         <KpiTile
           label="Km rodado"
@@ -745,7 +745,7 @@ export default function MonthlyClosingPage() {
           value={formatCurrency(analytics.overview.totalFuelCost)}
           helper={`${analytics.overview.refuelsCount} abastecimento(s) registrados.`}
           icon={Fuel}
-          accent="border-amber-400/20 bg-amber-500/10 text-amber-300"
+          accent="border-amber-400/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
         />
         <KpiTile
           label="Manutenção"
@@ -767,7 +767,7 @@ export default function MonthlyClosingPage() {
                 Participação de combustível e manutenção
               </h2>
             </div>
-            <CalendarRange className="h-5 w-5 text-amber-300" />
+            <CalendarRange className="h-5 w-5 text-amber-700 dark:text-amber-300" />
           </div>
 
           {analytics.costComposition.length === 0 ? (
@@ -875,7 +875,7 @@ export default function MonthlyClosingPage() {
                 Resumo operacional
               </h2>
             </div>
-            <RouteIcon className="h-5 w-5 text-emerald-300" />
+            <RouteIcon className="h-5 w-5 text-emerald-700 dark:text-emerald-300" />
           </div>
 
           <div className="space-y-3">
@@ -920,7 +920,7 @@ export default function MonthlyClosingPage() {
                 Top veículos do fechamento
               </h2>
             </div>
-            <Car className="h-5 w-5 text-amber-300" />
+            <Car className="h-5 w-5 text-amber-700 dark:text-amber-300" />
           </div>
 
           {topVehicles.length === 0 ? (
@@ -948,7 +948,7 @@ export default function MonthlyClosingPage() {
                       <td className="py-3 px-4">
                         {formatCurrency(vehicle.maintenanceCost)}
                       </td>
-                      <td className="py-3 px-4 font-medium text-amber-300">
+                      <td className="py-3 px-4 font-medium text-amber-700 dark:text-amber-300">
                         {formatCurrency(vehicle.totalCost)}
                       </td>
                     </tr>

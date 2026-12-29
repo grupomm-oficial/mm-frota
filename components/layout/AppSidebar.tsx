@@ -23,10 +23,12 @@ export function FleetSidebar({
   role,
   pathname,
   mobile = false,
+  onNavigate,
 }: {
   role?: string;
   pathname: string;
   mobile?: boolean;
+  onNavigate?: (href: string) => void;
 }) {
   return (
     <aside
@@ -35,6 +37,7 @@ export function FleetSidebar({
     >
       <Link
         href="/rotas"
+        onClick={onNavigate ? event => { event.preventDefault(); onNavigate("/rotas"); } : undefined}
         className="fleet-brand"
         aria-label="MM Frota — abrir Rotas"
       >
@@ -67,6 +70,7 @@ export function FleetSidebar({
                   <Link
                     key={href}
                     href={href}
+                    onClick={onNavigate ? event => { event.preventDefault(); onNavigate(href); } : undefined}
                     aria-current={active ? "page" : undefined}
                     className={cn("fleet-nav-link", active && "is-active")}
                   >
@@ -81,7 +85,7 @@ export function FleetSidebar({
       </div>
       <div className="fleet-sidebar-footer">
         <p>MM Frota</p>
-        <Link href="/gerenciamento">
+        <Link href="/gerenciamento" onClick={onNavigate ? event => { event.preventDefault(); onNavigate("/gerenciamento"); } : undefined}>
           Central gerencial
           <ArrowUpRight size={14} />
         </Link>

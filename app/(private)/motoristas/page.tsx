@@ -817,8 +817,8 @@ export default function MotoristasPage() {
                     <span
                       className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                         driver.active
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-red-500/15 text-red-300"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "bg-red-500/15 text-red-700 dark:text-red-300"
                       }`}
                     >
                       {driver.active ? "Ativo" : "Inativo"}
@@ -907,8 +907,8 @@ export default function MotoristasPage() {
                         <span
                           className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                             driver.active
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-red-500/15 text-red-300"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : "bg-red-500/15 text-red-700 dark:text-red-300"
                           }`}
                         >
                           {driver.active ? "Ativo" : "Inativo"}

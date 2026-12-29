@@ -86,6 +86,21 @@ test("quilometragem nao pode diminuir, desaparecer ou receber numero invalido", 
   await assertFails(updateDoc(doc(dbFor(), "vehicles", "v1"), { responsibleUserIds: deleteField() }));
 });
 
+test("finalizacao revisada recusa dados de rota divergentes sem liberar as reservas", async () => {
+  const db = dbFor();
+  const route = await startRoute(db, actor, routeData());
+  const input = { status: "finalizada" as const, endKm: 140, destino: "Loja", observacoes: null };
+  await assert.rejects(closeRoute(db, actor, route.id, { ...input, reviewedRoute: { startKm: 99, vehicleId: "v1", driverId: "d1", origem: null } }), /dados da rota mudaram/i);
+  assert.equal((await getDoc(doc(db, "routes", route.id))).data()?.status, "em_andamento");
+  assert.equal((await getDoc(doc(db, "vehicles", "v1"))).data()?.activeRouteId, route.id);
+  await closeRoute(db, actor, route.id, { ...input, reviewedRoute: { startKm: 100, vehicleId: "v1", driverId: "d1", origem: null } });
+  const saved = (await getDoc(doc(db, "routes", route.id))).data();
+  assert.equal(saved?.distanceKm, 40);
+  assert.equal(saved?.reviewedRoute, undefined);
+  const audit = (await getDoc(doc(dbFor(admin.id), "auditLogs", saved!.lastAuditId))).data();
+  assert.equal(audit?.after.reviewedRoute, undefined);
+});
+
 test("rota exige reserva atomica do veiculo e motorista e registra auditoria", async () => {
   const db = dbFor();
   await assertFails(setDoc(doc(db, "routes", "forged"), { ...routeData(), status: "em_andamento" }));

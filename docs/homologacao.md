@@ -25,7 +25,7 @@ completa sem as outras verificacoes, use `npm test`.
 - Auth local: 127.0.0.1:9099.
 - Firestore local: 127.0.0.1:8085.
 - Projeto ficticio: demo-mm-frota.
-- Testes atuais: 3 unitarios, 40 de regras/operacoes, 4 de integracao de autenticacao.
+- Suite atual: 10 unitarios, 41 de regras/operacoes, 4 de integracao de autenticacao (55 no total).
 - O emulador e iniciado e encerrado pelo comando; precisa de acesso a rede
   para instalar a CLI e baixar os emuladores inicialmente.
 - Em 28/12/2026, o GitHub Actions aprovou lint, TypeScript e os 47 testes (3 unitarios, 40 de regras/operacoes e 4 de autenticacao). A primeira auditoria encontrou 19 vulnerabilidades; uma atualizacao do lockfile sem --force retornou zero. A nova suite completa, o teste de interface e o backup ainda precisam ser confirmados antes de publicar.
@@ -42,15 +42,11 @@ Abra http://127.0.0.1:3015/login. A tela deve mostrar que esta em homologacao.
 Se nao mostrar, interrompa o teste imediatamente. Nao use `npm run dev`
 para essa verificacao: ele usa a configuracao normal do aplicativo.
 
-Todos os logins ficticios comecam com a mesma senha: `FrotaDemo2026!`.
-
-| Login | Finalidade |
-| --- | --- |
-| admin.demo | Administrador |
-| responsavel.demo | Responsavel da Loja Demo A |
-| primeiro.demo | Troca de senha obrigatoria |
-| bloqueado.demo | Usuario bloqueado |
-| outra.loja.demo | Responsavel da Loja Demo B |
+O comando de homologacao apresenta no terminal os acessos ficticios do emulador.
+Use exclusivamente os acessos exibidos nessa execucao, com os perfis de
+administrador, responsavel da Loja Demo A, primeiro acesso com troca obrigatoria
+de senha, usuario bloqueado e responsavel da Loja Demo B. Nao copie credenciais
+para esta documentacao nem use senhas da producao.
 
 Os dados de exemplo incluem dois veiculos, motoristas ativos e um inativo.
 O reinicio do ambiente recria os exemplos. Encerre o terminal com Ctrl+C
@@ -64,6 +60,8 @@ quando terminar.
 - [ ] Criar veiculo sem KM inicial; resultado e KM 0.
 - [ ] Motorista inativo ou ja reservado nao pode iniciar outra rota.
 - [ ] Iniciar, finalizar e cancelar rota; veiculo e motorista sao liberados corretamente.
+- [ ] Na finalizacao: revisar KM, destino, distancia e media historica; confirmar com aviso sem caixa de selecao; corrigir sem perder os campos; simular KM invalido e conexao indisponivel.
+- [ ] Clicar rapidamente duas vezes em salvar; conferir apenas um lancamento e um evento de auditoria. Em caso de falha de rede, consultar o historico antes de reenviar.
 - [ ] Em dois navegadores/sessoes, tentar disputar o mesmo veiculo; apenas uma operacao deve vencer.
 - [ ] Abastecimento e manutencao atualizam status e KM sem permitir regressao.
 - [ ] Relatorios e historicos preservam a loja do registro e nao duplicam documentos.
@@ -72,6 +70,7 @@ quando terminar.
 - [ ] Abrir revisao 1 novamente; valores e PDF devem continuar iguais aos registrados,
       sem recalcular a partir dos dados atuais. Confirmar que responsavel nao pode revisar fechamento.
 - [ ] Validar telas em desktop e celular, estados vazios, erros, formularios e navegacao.
+- [ ] Realizar um piloto em ambiente isolado com pelo menos um administrador e dois colaboradores habituais; registrar erros e dificuldades. Nao usar dados pessoais/reais no teste.
 
 ## 3. Branch de homologacao e automacao
 
@@ -112,6 +111,7 @@ dados de producao antes de fazer testes. Nao mescle na main nesta etapa.
   e revise conflitos. Nenhuma migracao real foi executada durante esta revisao.
 - Planeje uma janela de manutencao para a migracao e publicacao coordenada
   das regras e do aplicativo, apenas depois da aprovacao da homologacao.
+- Registre o commit e o deploy anterior, as regras anteriores e o ponto de recuperação. Se houver falha crítica, suspenda novos lançamentos, preserve os registros criados após a mudança e coordene a reversão de aplicativo e regras. Nunca restaure a base inteira sobre produção sem reconciliação e autorização explícita.
 - Confirmar backup, restauracao, ausencia de conflitos, CI e checklist de
   aceite antes de solicitar autorizacao final para publicar.
 

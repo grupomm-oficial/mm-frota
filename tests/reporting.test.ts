@@ -62,3 +62,13 @@ test("snapshot de fechamento não muda quando os registros atuais mudam", async 
   assert.throws(() => parseClosingSnapshot('{"monthKey":"2026-10","overview":{"totalCost":0}}', "2026-10"));
   assert.throws(() => serializeClosingSnapshot({ ...analytics, filteredRoutes: Array.from({ length: 3000 }, (_, i) => ({...route, id: String(i), vehicleModel: "A".repeat(500)})) }, "2026-10"), /tamanho/);
 });
+
+test("relatório mantém totais corretos com milhares de registros históricos", () => {
+  const routes = Array.from({ length: 10_000 }, (_, i) => ({ ...route, id: `r${i}`,
+    endAt: i < 2_000 ? endAt : "2026-08-15T12:00:00.000Z" }));
+  const start = performance.now();
+  const analytics = buildReportAnalytics({ monthKey: "2026-10", vehicles: [v], routes, refuels: [], maintenances: [] });
+  assert.equal(analytics.overview.totalKm, 80_000);
+  assert.equal(analytics.filteredRoutes.length, 2_000);
+  console.log(`Cálculo local de 10.000 rotas: ${Math.round(performance.now() - start)} ms (sem rede).`);
+});

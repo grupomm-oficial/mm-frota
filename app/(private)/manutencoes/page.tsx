@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
+import { useOperationLock } from "@/components/fleet/useOperationLock";
 import { startMaintenance, completeMaintenance, correctFleetRecord, deleteFleetRecord, fleetErrorMessage } from "@/lib/fleet-operations";
 import {
   collection,
@@ -189,7 +190,7 @@ export default function ManutencoesPage() {
 
   // Form
   const [formOpen, setFormOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const { saving, beginSaving, endSaving } = useOperationLock();
   const [vehicleId, setVehicleId] = useState("");
   const [date, setDate] = useState("");
   const [odometerKm, setOdometerKm] = useState("");
@@ -389,10 +390,10 @@ export default function ManutencoesPage() {
   async function handleCriarManutencao(e: React.FormEvent) {
     e.preventDefault();
     if (saving) return;
+    if (!beginSaving()) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
-      setSaving(true);
 
       if (!vehicleId || !odometerKm || !cost || !type) {
         setErrorMsg("Selecione veículo e preencha tipo, km e custo.");
@@ -526,7 +527,7 @@ export default function ManutencoesPage() {
       console.error("Erro ao registrar manutenção:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao registrar manutenção. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -534,14 +535,13 @@ export default function ManutencoesPage() {
     if (saving) return;
     if (!completingMaintenance || !user) return;
 
+    if (!beginSaving()) return;
     try {
       const endKm = Number(completeEndKmInput.replace(",", "."));
       if (Number.isNaN(endKm) || endKm < completingMaintenance.odometerKm) {
         setErrorMsg("KM final invalido. Ele deve ser maior ou igual ao KM de entrada.");
         return;
       }
-
-      setSaving(true);
       setErrorMsg("");
       const nowISO = await completeMaintenance(db, user, completingMaintenance.id, endKm);
 
@@ -571,7 +571,7 @@ export default function ManutencoesPage() {
       console.error("Erro ao concluir manutenção:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao concluir manutencao. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -579,8 +579,8 @@ export default function ManutencoesPage() {
     if (saving) return;
     if (!isAdmin || !deletingMaintenance) return;
 
+    if (!beginSaving()) return;
     try {
-      setSaving(true);
       setErrorMsg("");
       await deleteFleetRecord(db, user!, "maintenances", deletingMaintenance.id);
       if (deletingMaintenance.status === "em_andamento") {
@@ -596,7 +596,7 @@ export default function ManutencoesPage() {
       console.error("Erro ao excluir manutenção:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao excluir manutencao. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -607,6 +607,7 @@ export default function ManutencoesPage() {
     if (saving) return;
     if (!editingMaintenance || !user || !isAdmin) return;
 
+    if (!beginSaving()) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
@@ -691,8 +692,6 @@ export default function ManutencoesPage() {
         return;
       }
 
-      setSaving(true);
-
       const updatedAt = new Date().toISOString();
       const vehicleKm = await correctFleetRecord(db, user, "maintenances", editingMaintenance.id,
         { ...editingMaintenance }, {
@@ -744,7 +743,7 @@ export default function ManutencoesPage() {
       console.error("Erro ao editar manutenção:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao atualizar manutencao. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -900,7 +899,7 @@ export default function ManutencoesPage() {
       {/* Cabeçalho */}
       <PageHeader
         eyebrow="Disponibilidade da frota"
-        title="Manutencoes"
+        title="Manutenções"
         description="Acompanhe ordens abertas, custos acumulados e disponibilidade dos veiculos com uma leitura mais executiva."
         icon={WrenchIcon}
         badges={

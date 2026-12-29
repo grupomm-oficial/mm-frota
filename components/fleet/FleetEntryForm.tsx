@@ -43,7 +43,7 @@ export function FleetEntryForm({ sections, summary, note, error, saving, submitL
           <p className="fleet-field-hint">Os campos com * são obrigatórios.</p>
           {sections.map((section, index) => (
             <section className="fleet-form-section" key={section.title} aria-labelledby={`${id}-section-${index}`}>
-              <h3 id={`${id}-section-${index}`}><span>{String(index + 1).padStart(2, "0")}</span>{section.title}</h3>
+              <h3 id={`${id}-section-${index}`}>{section.title}</h3>
               <div className="grid gap-4 sm:grid-cols-2">
                 {section.fields.map((field) => {
                   const fieldId = `${id}-${field.name}`;

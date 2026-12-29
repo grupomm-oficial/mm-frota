@@ -16,6 +16,7 @@ export function PageHeader({
   eyebrow,
   title,
   description,
+  icon: Icon,
   actions,
   badges,
   className,
@@ -24,7 +25,8 @@ export function PageHeader({
     <section className={cn("fleet-page-header", className)}>
       <div className="min-w-0 flex-1">
         {eyebrow && <p className="fleet-page-eyebrow">{eyebrow}</p>}
-        <div className="flex items-center gap-3">
+        <div className="fleet-page-heading">
+          {Icon && <span className="fleet-page-icon" aria-hidden="true"><Icon size={23} strokeWidth={1.9} /></span>}
           <h1 className="app-title">{title}</h1>
         </div>
         {description && (

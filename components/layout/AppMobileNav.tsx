@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { navigationIsActive, navigationItems } from "@/lib/navigation";
+import { mobileNavigationIsActive, navigationItems } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 export function AppMobileNav() {
   const pathname = usePathname();
@@ -12,7 +12,7 @@ export function AppMobileNav() {
     >
       <div>
         {navigationItems.map(({ href, label, icon: Icon }) => {
-          const active = navigationIsActive(pathname, href);
+          const active = mobileNavigationIsActive(pathname, href);
           return (
             <Link
               key={href}

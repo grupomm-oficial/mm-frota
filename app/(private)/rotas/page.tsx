@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, Fragment } from "react";
 import { db } from "@/lib/firebase";
+import { useOperationLock } from "@/components/fleet/useOperationLock";
 import { getMonthKeyFromIso, getRouteReferenceDate } from "@/lib/reporting";
 import { startRoute, closeRoute, correctFleetRecord, deleteFleetRecord, updateRouteNotes, fleetErrorMessage } from "@/lib/fleet-operations";
 import {
@@ -18,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FleetEntryForm } from "@/components/fleet/FleetEntryForm";
 import { RouteStartForm } from "@/components/fleet/RouteStartForm";
+import { RouteClosingReview, formatRouteKm } from "@/components/fleet/RouteClosingReview";
+import { buildRouteDistanceReview, parseClosingOdometer, type RouteDistanceReview } from "@/lib/route-closing-review";
 import { RouteOriginField } from "@/components/ui/route-origin-field";
 import { isRouteOrigin } from "@/lib/route-origins";
 import { useOperationDialogs } from "@/components/ui/operation-dialogs";
@@ -286,7 +289,7 @@ export default function RotasPage() {
   const [loading, setLoading] = useState(true);
 
   const [formOpen, setFormOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const { saving, beginSaving, endSaving } = useOperationLock();
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
@@ -299,6 +302,7 @@ export default function RotasPage() {
 
   // finalizar rota
   const [finishingRoute, setFinishingRoute] = useState<RouteItem | null>(null);
+  const [closingReview, setClosingReview] = useState<RouteDistanceReview | null>(null);
   const [endKmInput, setEndKmInput] = useState("");
   const [endDestinoInput, setEndDestinoInput] = useState("");
   const [obsInput, setObsInput] = useState("");
@@ -777,10 +781,10 @@ export default function RotasPage() {
     if (saving) return;
     if (!user) return;
 
+    if (!beginSaving()) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
-      setSaving(true);
 
       if (!selectedVehicleId || !selectedDriverId) {
         setErrorMsg("Selecione veículo e motorista.");
@@ -911,13 +915,14 @@ export default function RotasPage() {
       console.error("Erro ao iniciar rota:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao iniciar rota. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
   function abrirFinalizarRota(route: RouteItem) {
     setFormOpen(false);
     fecharEdicaoRota();
+    setClosingReview(null);
     setFinishingRoute(route);
     setCancelingRoute(null);
     setEndKmInput(route.endKm != null ? String(route.endKm) : "");
@@ -927,46 +932,41 @@ export default function RotasPage() {
     setSuccessMsg("");
   }
 
-  async function handleFinalizarRota(e: React.FormEvent) {
+  function handleFinalizarRota(e: React.FormEvent) {
     e.preventDefault();
-    if (saving) return;
-    if (!finishingRoute || !user) return;
-
+    if (saving || !finishingRoute || !user) return;
+    setErrorMsg("");
+    setSuccessMsg("");
     if (!userCanManageRoute(finishingRoute)) {
-      setErrorMsg(
-        "Apenas responsáveis pelo veículo ou quem iniciou a rota podem finalizá-la."
-      );
+      setErrorMsg("Você não tem permissão para finalizar esta rota.");
       return;
     }
+    const endKmNumber = parseClosingOdometer(endKmInput);
+    if (endKmNumber === null) {
+      setErrorMsg("Informe o KM final sem separador de milhares. Ex.: 45230 ou 45230,5.");
+      return;
+    }
+    try {
+      setClosingReview(buildRouteDistanceReview(finishingRoute, routes, endKmNumber, endDestinoInput.trim() || null, obsInput.trim() || null));
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Confira a quilometragem.");
+    }
+  }
 
+  async function confirmarFinalizacaoRota() {
+    if (saving || !finishingRoute || !closingReview || !user || closingReview.routeId !== finishingRoute.id) return;
+    if (!userCanManageRoute(finishingRoute)) {
+      setErrorMsg("Você não tem permissão para finalizar esta rota.");
+      return;
+    }
+    if (!beginSaving()) return;
     try {
       setErrorMsg("");
-      setSuccessMsg("");
-      setSaving(true);
-
-      if (!endKmInput.trim()) {
-        setErrorMsg("Informe o KM final.");
-        return;
-      }
-
-      const endKmNumber = Number(endKmInput.replace(",", "."));
-      if (Number.isNaN(endKmNumber)) {
-        setErrorMsg("KM final inválido.");
-        return;
-      }
-
-      if (endKmNumber < finishingRoute.startKm) {
-        setErrorMsg("KM final não pode ser menor que o KM inicial.");
-        return;
-      }
-
-      const distance = endKmNumber - finishingRoute.startKm;
+      const { endKm: endKmNumber, distanceKm: distance, destination: nextDestino, notes: nextObs } = closingReview;
       const nowIso = new Date().toISOString();
-      const nextDestino = endDestinoInput.trim() || null;
-      const nextObs = obsInput.trim() || null;
-
       await closeRoute(db, user, finishingRoute.id, {
         status: "finalizada", endKm: endKmNumber, destino: nextDestino, observacoes: nextObs,
+        reviewedRoute: { startKm: closingReview.startKm, vehicleId: finishingRoute.vehicleId, driverId: finishingRoute.driverId, origem: finishingRoute.origem ?? null },
       });
       setDrivers((prev) => prev.map((d) => d.activeRouteId === finishingRoute.id ? { ...d, activeRouteId: null } : d));
 
@@ -1005,7 +1005,7 @@ export default function RotasPage() {
         { label: "Distância percorrida", value: distance.toLocaleString("pt-BR") + " km" },
         { label: "KM final", value: endKmNumber.toLocaleString("pt-BR") + " km" },
       ], action: { label: "Ver histórico", onClick: () => router.push("/rotas/realizadas") } });
-      setFinishingRoute(null);
+      setClosingReview(null); setFinishingRoute(null);
       setEndKmInput("");
       setEndDestinoInput("");
       setObsInput("");
@@ -1013,7 +1013,7 @@ export default function RotasPage() {
       console.error("Erro ao finalizar rota:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao finalizar rota. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -1021,7 +1021,7 @@ export default function RotasPage() {
     setFormOpen(false);
     fecharEdicaoRota();
     setCancelingRoute(route);
-    setFinishingRoute(null);
+    setClosingReview(null); setFinishingRoute(null);
     setCancelReasonInput("");
     setErrorMsg("");
     setSuccessMsg("");
@@ -1039,8 +1039,8 @@ export default function RotasPage() {
       return;
     }
 
+    if (!beginSaving()) return;
     try {
-      setSaving(true);
       setErrorMsg("");
       setSuccessMsg("");
 
@@ -1092,7 +1092,7 @@ export default function RotasPage() {
       console.error("Erro ao cancelar rota:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao cancelar rota. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -1108,8 +1108,8 @@ export default function RotasPage() {
 
     const route = deletingRoute;
 
+    if (!beginSaving()) return;
     try {
-      setSaving(true);
       await deleteFleetRecord(db, user!, "routes", route.id);
       setRoutes((prev) => prev.filter((r) => r.id !== route.id));
       setDrivers((prev) => prev.map((d) => d.activeRouteId === route.id ? { ...d, activeRouteId: null } : d));
@@ -1128,7 +1128,7 @@ export default function RotasPage() {
       console.error("Erro ao excluir rota:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao excluir rota. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -1157,8 +1157,8 @@ export default function RotasPage() {
       return;
     }
 
+    if (!beginSaving()) return;
     try {
-      setSaving(true);
       setErrorMsg("");
       setSuccessMsg("");
 
@@ -1183,7 +1183,7 @@ export default function RotasPage() {
       console.error("Erro ao salvar observações:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao salvar observações. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -1198,8 +1198,8 @@ export default function RotasPage() {
     });
     if (!confirmed) return;
 
+    if (!beginSaving()) return;
     try {
-      setSaving(true);
       setErrorMsg("");
       setSuccessMsg("");
 
@@ -1227,7 +1227,7 @@ export default function RotasPage() {
       console.error("Erro ao apagar observacoes:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao apagar observacoes. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -1247,7 +1247,7 @@ export default function RotasPage() {
     if (!isAdmin) return;
 
     setFormOpen(false);
-    setFinishingRoute(null);
+    setClosingReview(null); setFinishingRoute(null);
     setCancelingRoute(null);
     fecharObsRoute();
     setErrorMsg("");
@@ -1323,6 +1323,7 @@ export default function RotasPage() {
     if (saving) return;
     if (!editingRoute || !user || !isAdmin) return;
 
+    if (!beginSaving()) return;
     try {
       setErrorMsg("");
       setSuccessMsg("");
@@ -1441,8 +1442,6 @@ export default function RotasPage() {
         return;
       }
 
-      setSaving(true);
-
       const nowIso = new Date().toISOString();
       const nextVehicleKm = await correctFleetRecord(db, user, "routes", editingRoute.id,
         { ...editingRoute }, {
@@ -1498,7 +1497,7 @@ export default function RotasPage() {
       console.error("Erro ao editar rota:", error);
       setErrorMsg(fleetErrorMessage(error, "Erro ao atualizar rota. Tente novamente."));
     } finally {
-      setSaving(false);
+      endSaving();
     }
   }
 
@@ -1684,12 +1683,12 @@ export default function RotasPage() {
       {operationDialogs}
       {/* Cabeçalho */}
       <PageHeader
-        eyebrow={isHistoryPage ? "Historico operacional" : "Operacao em campo"}
-        title={isHistoryPage ? "Rotas realizadas" : "Rotas da frota"}
+        eyebrow={isHistoryPage ? "Histórico operacional" : "Operação em campo"}
+        title={isHistoryPage ? "Histórico de rotas" : "Rotas da frota"}
         description={
           isHistoryPage
             ? "Consulte rotas finalizadas, canceladas e editadas com filtros dedicados para auditoria e acompanhamento."
-            : "Tela dedicada para iniciar e finalizar rotas, com foco no trabalho do dia a dia."
+            : "Inicie uma saída, acompanhe as rotas em andamento e registre o retorno."
         }
         icon={RouteIcon}
         badges={
@@ -1700,7 +1699,7 @@ export default function RotasPage() {
                 ? `${totalRotas} rotas no historico`
                 : `${latestHistoryRoutes.length} recentes`}
             </span>
-            <span className="app-chip border-blue-300/20 bg-blue-400/10 text-blue-100">
+            <span className="app-chip border-blue-300/20 bg-blue-400/10 text-blue-700 dark:text-blue-100">
               <span className="h-2 w-2 rounded-full bg-blue-300" />
               {rotasEmAndamento.length} em andamento
             </span>
@@ -1720,7 +1719,7 @@ export default function RotasPage() {
               <Button
                 onClick={() => {
                   resetForm();
-                  setFinishingRoute(null);
+                  setClosingReview(null); setFinishingRoute(null);
                   setCancelingRoute(null);
                   fecharEdicaoRota();
                   setFormOpen(true);
@@ -1868,7 +1867,7 @@ export default function RotasPage() {
                 <p className="text-[11px] text-gray-400 uppercase tracking-wide">
                   KM rodado (somado)
                 </p>
-                <p className="text-2xl font-bold text-yellow-300">
+                <p className="text-2xl font-bold text-amber-700 dark:text-yellow-300">
                   {totalKmRodado.toFixed(1)} km
                 </p>
               </div>
@@ -1931,7 +1930,7 @@ export default function RotasPage() {
                 <Button
                   onClick={() => {
                     resetForm();
-                    setFinishingRoute(null);
+                    setClosingReview(null); setFinishingRoute(null);
                     setCancelingRoute(null);
                     fecharEdicaoRota();
                     setFormOpen(true);
@@ -2223,7 +2222,7 @@ export default function RotasPage() {
         onOpenChange={(open) => {
           if (saving) return;
           if (!open) {
-            setFinishingRoute(null);
+            setClosingReview(null); setFinishingRoute(null);
             setEndKmInput("");
             setEndDestinoInput("");
             setObsInput("");
@@ -2231,21 +2230,25 @@ export default function RotasPage() {
           }
         }}
       >
-        <DialogContent showCloseButton={!saving} className="max-w-xl border-blue-100 bg-white dark:border-yellow-400/10 dark:bg-[#08080a]">
+        <DialogContent showCloseButton={!saving} className="fleet-close-dialog sm:max-w-xl">
+          {closingReview && finishingRoute ? (
+            <RouteClosingReview review={closingReview} vehicle={finishingRoute.vehiclePlate + " · " + finishingRoute.vehicleModel} driver={finishingRoute.driverName} origin={finishingRoute.origem} saving={saving} error={errorMsg} onBack={() => { setErrorMsg(""); setClosingReview(null); }} onConfirm={confirmarFinalizacaoRota} />
+          ) : <>
           <DialogHeader>
+            <p className="fleet-review-step"><span>1 de 2</span> Dados do retorno</p>
             <DialogTitle className="flex items-center gap-2 text-slate-950 dark:text-white">
               <CheckCircle2 className="h-5 w-5 text-yellow-600 dark:text-yellow-200" />
               Finalizar rota
             </DialogTitle>
             <DialogDescription>
-              Confira KM final, destino e observacoes antes de encerrar a rota.
+              Informe o KM final e o destino. Você poderá revisar os valores antes de salvar.
             </DialogDescription>
           </DialogHeader>
 
           {finishingRoute ? (
             <FleetEntryForm padded={false}
               sections={[{ title: "Encerramento da rota", fields: [
-                { name: "endKm", label: "KM final", required: true, inputMode: "decimal", value: endKmInput, onChange: setEndKmInput, placeholder: "Informe a leitura do hodômetro", hint: "A leitura deve ser igual ou maior que o KM inicial." },
+                { name: "endKm", label: "KM final", required: true, inputMode: "decimal", value: endKmInput, onChange: setEndKmInput, placeholder: "Informe a leitura do hodômetro", hint: "Digite sem pontos de milhar. Ex.: 45230 ou 45230,5." },
                 { name: "destination", label: "Destino final", value: endDestinoInput, onChange: setEndDestinoInput, placeholder: "Local de chegada" },
                 { name: "notes", label: "Observações", type: "textarea", value: obsInput, onChange: setObsInput, placeholder: "Ocorrências e detalhes do retorno" },
               ] }]}
@@ -2253,13 +2256,14 @@ export default function RotasPage() {
                 { label: "Veículo", value: finishingRoute.vehiclePlate + " · " + finishingRoute.vehicleModel },
                 { label: "Motorista", value: finishingRoute.driverName },
                 { label: "KM inicial", value: finishingRoute.startKm.toLocaleString("pt-BR") + " km" },
-                { label: "Distância percorrida", value: endKmInput.trim() && Number.isFinite(Number(endKmInput.replace(",", "."))) && Number(endKmInput.replace(",", ".")) >= finishingRoute.startKm ? (Number(endKmInput.replace(",", ".")) - finishingRoute.startKm).toLocaleString("pt-BR") + " km" : "Informe um KM final válido" },
+                { label: "Distância calculada", value: parseClosingOdometer(endKmInput) !== null && parseClosingOdometer(endKmInput)! >= finishingRoute.startKm ? formatRouteKm(parseClosingOdometer(endKmInput)! - finishingRoute.startKm) : "Informe um KM final válido" },
               ]}
               note="Ao concluir, a rota vai para o histórico e o veículo fica disponível para uma nova saída."
-              error={errorMsg} saving={saving} submitLabel="Concluir rota" cancelLabel="Voltar"
-              onSubmit={handleFinalizarRota} onCancel={() => { setFinishingRoute(null); setEndKmInput(""); setEndDestinoInput(""); setObsInput(""); setErrorMsg(""); }}
+              error={errorMsg} saving={saving} submitLabel="Revisar finalização" cancelLabel="Voltar"
+              onSubmit={handleFinalizarRota} onCancel={() => { setClosingReview(null); setFinishingRoute(null); setEndKmInput(""); setEndDestinoInput(""); setObsInput(""); setErrorMsg(""); }}
             />
           ) : null}
+          </>}
         </DialogContent>
       </Dialog>
 

@@ -34,7 +34,7 @@ export function MetricCard({
     >
       <div className="fleet-metric-title">
         <span>{label}</span>
-        <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
+        <span className="fleet-metric-symbol"><Icon size={18} strokeWidth={1.8} aria-hidden="true" /></span>
       </div>
       <p className="fleet-metric-value">{value}</p>
       {helper && <p className="fleet-metric-helper">{helper}</p>}

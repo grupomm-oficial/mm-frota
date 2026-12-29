@@ -632,7 +632,7 @@ export default function VehicleDetailsPage() {
       ? "bg-green-500/20 text-green-300 border-green-500/40"
       : vehicle?.status === "em_rota"
       ? "bg-sky-500/20 text-sky-300 border-sky-500/40"
-      : "bg-yellow-500/20 text-yellow-300 border-yellow-500/40";
+      : "bg-yellow-500/20 text-amber-700 dark:text-yellow-300 border-yellow-500/40";
 
   const statusText =
     vehicle?.status === "disponivel"
@@ -1335,8 +1335,8 @@ export default function VehicleDetailsPage() {
                   <div
                     className={`mt-4 rounded-2xl border px-4 py-3 text-sm ${
                       generalNotesMsg.type === "success"
-                        ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-200"
-                        : "border-red-500/20 bg-red-500/10 text-red-200"
+                        ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
+                        : "border-red-500/20 bg-red-500/10 text-red-700 dark:text-red-200"
                     }`}
                   >
                     {generalNotesMsg.text}
@@ -1384,7 +1384,7 @@ export default function VehicleDetailsPage() {
               <Card className="app-panel p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="rounded-2xl border border-blue-400/20 bg-blue-500/10 p-2 text-blue-300">
+                    <div className="rounded-2xl border border-blue-400/20 bg-blue-500/10 p-2 text-blue-700 dark:text-blue-300">
                       <Fuel className="h-4 w-4" />
                     </div>
                     <div>
@@ -1664,10 +1664,10 @@ export default function VehicleDetailsPage() {
                               <span
                                 className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                                   route.status === "finalizada"
-                                    ? "bg-emerald-500/15 text-emerald-300"
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                                     : route.status === "cancelada"
-                                    ? "bg-red-500/15 text-red-300"
-                                    : "bg-blue-500/15 text-blue-300"
+                                    ? "bg-red-500/15 text-red-700 dark:text-red-300"
+                                    : "bg-blue-500/15 text-blue-700 dark:text-blue-300"
                                 }`}
                               >
                                 {route.status === "finalizada"
@@ -1737,7 +1737,7 @@ export default function VehicleDetailsPage() {
                               </p>
                             ) : null}
                             {route.canceledAt ? (
-                              <p className="mt-2 text-[11px] text-red-300">
+                              <p className="mt-2 text-[11px] text-red-700 dark:text-red-300">
                                 Cancelada por {route.canceledByName || "Admin"} em{" "}
                                 {formatDateTime(route.canceledAt)}
                                 {route.cancelReason ? ` • ${route.cancelReason}` : ""}
@@ -1822,7 +1822,7 @@ export default function VehicleDetailsPage() {
                                       </p>
                                     ) : null}
                                     {route.canceledAt ? (
-                                      <p className="text-[11px] text-red-300">
+                                      <p className="text-[11px] text-red-700 dark:text-red-300">
                                         Cancelada por {route.canceledByName || "Admin"} •{" "}
                                         {formatDateTime(route.canceledAt)}
                                         {route.cancelReason ? ` • ${route.cancelReason}` : ""}
@@ -1834,10 +1834,10 @@ export default function VehicleDetailsPage() {
                                   <span
                                     className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                                       route.status === "finalizada"
-                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                                         : route.status === "cancelada"
-                                        ? "bg-red-500/15 text-red-300"
-                                        : "bg-blue-500/15 text-blue-300"
+                                        ? "bg-red-500/15 text-red-700 dark:text-red-300"
+                                        : "bg-blue-500/15 text-blue-700 dark:text-blue-300"
                                     }`}
                                   >
                                     {route.status === "finalizada"
@@ -1919,8 +1919,8 @@ export default function VehicleDetailsPage() {
                             <span
                               className={`mt-1 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                                 maintenance.status === "em_andamento"
-                                  ? "bg-yellow-500/15 text-yellow-300"
-                                  : "bg-emerald-500/15 text-emerald-300"
+                                  ? "bg-yellow-500/15 text-amber-700 dark:text-yellow-300"
+                                  : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                               }`}
                             >
                               {maintenance.status === "em_andamento"
@@ -2062,14 +2062,14 @@ export default function VehicleDetailsPage() {
                       {divergenceItems.map((item) => (
                         <div
                           key={item}
-                          className="rounded-2xl border border-yellow-500/20 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-100"
+                          className="rounded-2xl border border-yellow-500/20 bg-yellow-500/10 px-4 py-3 text-sm text-amber-700 dark:text-yellow-100"
                         >
                           {item}
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+                    <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-200">
                       Nenhuma divergencia operacional identificada com os dados carregados.
                     </div>
                   )}
@@ -2135,7 +2135,7 @@ export default function VehicleDetailsPage() {
 
               <Card className="app-panel p-5">
                 <div className="flex items-center gap-2">
-                  <div className="rounded-2xl border border-blue-400/20 bg-blue-500/10 p-2 text-blue-300">
+                  <div className="rounded-2xl border border-blue-400/20 bg-blue-500/10 p-2 text-blue-700 dark:text-blue-300">
                     <CalendarDays className="h-4 w-4" />
                   </div>
                   <div>
@@ -2242,8 +2242,8 @@ export default function VehicleDetailsPage() {
                             <span
                               className={`mt-1 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                                 maintenance.status === "em_andamento"
-                                  ? "bg-yellow-500/15 text-yellow-300"
-                                  : "bg-emerald-500/15 text-emerald-300"
+                                  ? "bg-yellow-500/15 text-amber-700 dark:text-yellow-300"
+                                  : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                               }`}
                             >
                               {maintenance.status === "em_andamento"

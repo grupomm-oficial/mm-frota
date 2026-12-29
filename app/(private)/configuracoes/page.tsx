@@ -13,9 +13,9 @@ export default function ConfiguracoesPage() {
   return (
     <div className="app-page">
       <PageHeader
-        eyebrow="Preferencias"
-        title="Configuracoes"
-        description="Ajuste a aparencia do sistema para o dia a dia da operacao."
+        eyebrow="Preferências"
+        title="Configurações"
+        description="Escolha o tema mais confortável para trabalhar."
         icon={Settings2}
         badges={
           <span className="app-chip">
@@ -33,11 +33,11 @@ export default function ConfiguracoesPage() {
 
           <div className="space-y-2">
             <h2 className="text-lg font-semibold text-slate-950 dark:text-white">
-              Aparencia do sistema
+              Aparência do sistema
             </h2>
             <p className="max-w-2xl text-sm leading-6 text-slate-500 dark:text-slate-400">
-              Use o modo claro para uma leitura mais limpa no escritorio e ative
-              o modo escuro quando preferir uma visualizacao com menos brilho.
+              Use o modo claro para ambientes iluminados e ative
+              o modo escuro quando preferir menos brilho.
             </p>
           </div>
         </div>

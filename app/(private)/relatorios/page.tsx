@@ -194,9 +194,9 @@ function DeltaBadge({
 
   const toneClass =
     delta.tone === "up"
-      ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+      ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200"
       : delta.tone === "down"
-      ? "border-red-400/30 bg-red-500/10 text-red-200"
+      ? "border-red-400/30 bg-red-500/10 text-red-700 dark:text-red-200"
       : "border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300";
 
   return (
@@ -260,7 +260,7 @@ function InsightCard({
         {title}
       </p>
       <p className="mt-2 text-base font-semibold text-slate-950 dark:text-white">{label}</p>
-      <p className="mt-2 text-sm text-amber-300">{value}</p>
+      <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">{value}</p>
     </div>
   );
 }
@@ -647,7 +647,7 @@ export default function RelatoriosPage() {
     <div className="app-page" data-report-page>
       <PageHeader
         eyebrow="Central analitica"
-        title="Relatorios executivos da frota"
+        title="Relatórios da frota"
         description="Acompanhe custos, produtividade, fechamento mensal e comportamento da frota com uma leitura mais clara e organizada."
         icon={BarChart3}
         iconTone="yellow"
@@ -666,7 +666,7 @@ export default function RelatoriosPage() {
               {isAdmin ? "Visao corporativa" : "Dados do seu escopo"}
             </span>
             {selectedSummary ? (
-              <span className="app-chip border-emerald-400/25 bg-emerald-500/10 text-emerald-200 dark:text-emerald-200">
+              <span className="app-chip border-emerald-400/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200">
                 {selectedSummary.revision > 0 ? "Versão " + selectedSummary.revision + " salva" : "Fechamento legado"}
               </span>
             ) : null}
@@ -776,7 +776,7 @@ export default function RelatoriosPage() {
           value={formatCurrency(analytics.overview.totalCost)}
           subtitle="Combustível e manutenção consolidados no período."
           icon={TrendingUp}
-          accent="border-amber-400/20 bg-amber-500/10 text-amber-300"
+          accent="border-amber-400/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
           delta={
             <DeltaBadge
               currentValue={analytics.overview.totalCost}
@@ -808,7 +808,7 @@ export default function RelatoriosPage() {
           }
           subtitle="Relação entre quilômetros rodados e litros abastecidos."
           icon={Gauge}
-          accent="border-emerald-400/20 bg-emerald-500/10 text-emerald-300"
+          accent="border-emerald-400/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
           delta={
             <DeltaBadge
               currentValue={analytics.overview.kmPerLiter}
@@ -848,7 +848,7 @@ export default function RelatoriosPage() {
             " L"
           )}.`}
           icon={Fuel}
-          accent="border-amber-400/20 bg-amber-500/10 text-amber-300"
+          accent="border-amber-400/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
         />
         <KpiCard
           title="Manutenção"
@@ -877,7 +877,7 @@ export default function RelatoriosPage() {
             analytics.overview.cancelledRoutes
           )} canceladas.`}
           icon={Users}
-          accent="border-emerald-400/20 bg-emerald-500/10 text-emerald-300"
+          accent="border-emerald-400/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
         />
       </div>
 
@@ -1190,7 +1190,7 @@ export default function RelatoriosPage() {
                     Indicadores complementares
                   </h2>
                 </div>
-                <CalendarRange className="h-5 w-5 text-amber-300" />
+                <CalendarRange className="h-5 w-5 text-amber-700 dark:text-amber-300" />
               </div>
 
               <div className="grid gap-3 md:grid-cols-2">
@@ -1239,7 +1239,7 @@ export default function RelatoriosPage() {
                     Veículos mais caros no mês
                   </h2>
                 </div>
-                <Car className="h-5 w-5 text-amber-300" />
+                <Car className="h-5 w-5 text-amber-700 dark:text-amber-300" />
               </div>
 
               {analytics.topVehicleCostChart.length === 0 ? (
@@ -1373,7 +1373,7 @@ export default function RelatoriosPage() {
                     Consolidado operacional por unidade
                   </h2>
                 </div>
-                <Building2 className="h-5 w-5 text-emerald-300" />
+                <Building2 className="h-5 w-5 text-emerald-700 dark:text-emerald-300" />
               </div>
 
               <div className="overflow-x-auto">
@@ -1402,7 +1402,7 @@ export default function RelatoriosPage() {
                         <td className="py-3 px-4">
                           {formatCurrency(store.maintenanceCost)}
                         </td>
-                        <td className="py-3 px-4 font-medium text-amber-300">
+                        <td className="py-3 px-4 font-medium text-amber-700 dark:text-amber-300">
                           {formatCurrency(store.totalCost)}
                         </td>
                         <td className="py-3 px-4">
@@ -1427,7 +1427,7 @@ export default function RelatoriosPage() {
                     Histórico de fechamentos mensais
                   </h2>
                 </div>
-                <FileText className="h-5 w-5 text-amber-300" />
+                <FileText className="h-5 w-5 text-amber-700 dark:text-amber-300" />
               </div>
 
               {monthlySummaries.length === 0 ? (
@@ -1456,7 +1456,7 @@ export default function RelatoriosPage() {
                           <td className="py-3 pr-4 font-medium text-slate-950 dark:text-white">
                             {formatMonthLabel(summary.monthKey)} <span className="text-xs text-muted-foreground">{summary.revision ? "· v" + summary.revision : "· legado"}</span>
                           </td>
-                          <td className="py-3 px-4 text-amber-300">
+                          <td className="py-3 px-4 text-amber-700 dark:text-amber-300">
                             {formatCurrency(
                               summary.totalCusto ??
                                 summary.totalCombustivel +
@@ -1519,7 +1519,7 @@ export default function RelatoriosPage() {
                   Custos, consumo e produtividade por veículo
                 </h2>
               </div>
-              <Car className="h-5 w-5 text-amber-300" />
+              <Car className="h-5 w-5 text-amber-700 dark:text-amber-300" />
             </div>
 
             {analytics.topVehicleKmChart.length === 0 ? (
@@ -1627,7 +1627,7 @@ export default function RelatoriosPage() {
                         <td className="py-3 px-4">
                           {formatCurrency(vehicle.maintenanceCost)}
                         </td>
-                        <td className="py-3 px-4 font-medium text-amber-300">
+                        <td className="py-3 px-4 font-medium text-amber-700 dark:text-amber-300">
                           {formatCurrency(vehicle.totalCost)}
                         </td>
                         <td className="py-3 px-4">
@@ -1780,7 +1780,7 @@ export default function RelatoriosPage() {
                         <td className="py-3 px-4">
                           {formatCurrency(responsible.maintenanceCost)}
                         </td>
-                        <td className="py-3 px-4 font-medium text-amber-300">
+                        <td className="py-3 px-4 font-medium text-amber-700 dark:text-amber-300">
                           {formatCurrency(responsible.totalCost)}
                         </td>
                         <td className="py-3 px-4">
@@ -1816,7 +1816,7 @@ export default function RelatoriosPage() {
                   Produtividade operacional por motorista
                 </h2>
               </div>
-              <RouteIcon className="h-5 w-5 text-emerald-300" />
+              <RouteIcon className="h-5 w-5 text-emerald-700 dark:text-emerald-300" />
             </div>
 
             {analytics.driverKmChart.length === 0 ? (

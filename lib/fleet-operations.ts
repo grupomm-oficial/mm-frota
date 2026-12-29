@@ -77,7 +77,8 @@ export async function startRoute(db: Firestore, actor: FleetActor, data: RecordD
 
 export async function closeRoute(
   db: Firestore, actor: FleetActor, id: string,
-  input: { status: "finalizada"; endKm: number; destino: string | null; observacoes: string | null }
+  input: { status: "finalizada"; endKm: number; destino: string | null; observacoes: string | null;
+           reviewedRoute?: { startKm: number; vehicleId: string; driverId: string; origem: string | null } }
     | { status: "cancelada"; cancelReason: string },
 ) {
   return runTransaction(db, async (tx) => {
@@ -86,6 +87,12 @@ export async function closeRoute(
     requireState(snap.exists(), "Rota nao encontrada.");
     const route = snap.data();
     requireState(route.status === "em_andamento", "Esta rota ja foi encerrada. Atualize a tela.");
+    if (input.status === "finalizada" && input.reviewedRoute) {
+      const reviewed = input.reviewedRoute;
+      requireState(route.startKm === reviewed.startKm && route.vehicleId === reviewed.vehicleId &&
+        route.driverId === reviewed.driverId && (route.origem ?? null) === reviewed.origem,
+        "Os dados da rota mudaram depois da conferência. Atualize a tela e revise novamente.");
+    }
     const vehicleRef = doc(db, "vehicles", route.vehicleId);
     const driverRef = doc(db, "drivers", route.driverId);
     const [vehicleSnap, driverSnap] = await Promise.all([tx.get(vehicleRef), tx.get(driverRef)]);
@@ -101,7 +108,8 @@ export async function closeRoute(
       requireState(input.endKm >= Math.max(route.startKm, km),
         `O KM final nao pode ser menor que ${Math.max(route.startKm, km)} km.`);
       km = input.endKm;
-      patch = { ...input, endAt: now, distanceKm: km - route.startKm,
+      patch = { status: input.status, endKm: input.endKm, destino: input.destino, observacoes: input.observacoes,
+        endAt: now, distanceKm: km - route.startKm,
         finishedAt: now, finishedById: actor.id, finishedByName: actor.name };
     } else {
       requireState(input.cancelReason.trim(), "Informe o motivo do cancelamento.");
@@ -293,7 +301,7 @@ export function fleetErrorMessage(error: unknown, fallback: string) {
   if (error instanceof FleetOperationError) return error.message;
   const code = (error as { code?: string } | null)?.code;
   if (code === "aborted") return "Outro operador alterou estes dados. Atualize a tela e tente novamente.";
-  if (code === "unavailable") return "Sem conexao com o servidor. Confira sua internet antes de tentar novamente.";
   if (code === "permission-denied") return "Operacao bloqueada pelas permissoes ou pelos dados atuais. Atualize a tela e confira seu acesso.";
+  if (code === "unavailable" || code === "deadline-exceeded" || (typeof navigator !== "undefined" && navigator.onLine === false)) return "Não foi possível confirmar o salvamento. Confira sua internet e consulte o histórico antes de tentar novamente.";
   return fallback;
 }

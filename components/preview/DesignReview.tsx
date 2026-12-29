@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
   ArrowRight,
@@ -111,6 +112,8 @@ const demoUsers = [
 type DemoUser = (typeof demoUsers)[number];
 
 export function DesignReview() {
+  const router = useRouter();
+  const navigateDemo = (href: string) => { if (href !== "/admin/usuarios") router.push(`/preview/operacao?aba=${encodeURIComponent(href)}`); };
   const [query, setQuery] = useState("");
   const [view, setView] = useState("all");
   const [role, setRole] = useState("all");
@@ -151,7 +154,7 @@ export function DesignReview() {
   return (
     <div className="app-shell flex min-h-screen">
       <div className="hidden lg:block">
-        <FleetSidebar role="admin" pathname="/admin/usuarios" />
+        <FleetSidebar role="admin" pathname="/admin/usuarios" onNavigate={navigateDemo} />
       </div>
       <div className="fleet-workspace">
         <header className="fleet-topbar">
@@ -605,7 +608,7 @@ export function DesignReview() {
               Organização das funções do sistema.
             </SheetDescription>
           </SheetHeader>
-          <FleetSidebar role="admin" pathname="/admin/usuarios" mobile />
+          <FleetSidebar role="admin" pathname="/admin/usuarios" mobile onNavigate={navigateDemo} />
         </SheetContent>
       </Sheet>
     </div>

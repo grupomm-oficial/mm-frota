@@ -52,7 +52,7 @@ export const pageNavigationItems = navigationSections.flatMap(
   (section) => section.items,
 );
 export function visibleNavigation(role?: string) {
-  return navigationSections.slice(0, 1).map((section) => ({
+  return navigationSections.map((section) => ({
     ...section,
     items: section.items.filter(
       (item) => !("adminOnly" in item) || !item.adminOnly || role === "admin",
@@ -66,8 +66,12 @@ export function visiblePageNavigation(role?: string) {
 }
 export function navigationIsActive(pathname: string, href: string) {
   if (href === "/gerenciamento") {
-    return ["/gerenciamento", "/cadastros", "/veiculos", "/motoristas", "/relatorios", "/admin", "/configuracoes"]
-      .some((path) => pathname === path || pathname.startsWith(`${path}/`));
+    return pathname === href || pathname === "/cadastros";
   }
+  if (href === "/rotas" && pathname.startsWith("/rotas/realizadas")) return false;
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+export function mobileNavigationIsActive(pathname: string, href: string) {
+  return navigationIsActive(pathname, href) || (href === "/rotas" && pathname.startsWith("/rotas/realizadas")) || (href === "/gerenciamento" && ["/veiculos", "/motoristas", "/relatorios", "/admin", "/configuracoes"].some(path => pathname === path || pathname.startsWith(`${path}/`)));
 }
