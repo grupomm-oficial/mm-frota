@@ -139,6 +139,35 @@ test("telas desatualizadas nao furam reserva nem movimentam motorista inativo", 
   assert.equal((await getDoc(doc(db, "vehicles", "v1"))).data()?.activeRouteId, route.id);
 });
 
+test("rotas antigas com motorista inativo de outra loja encerram sem reativar ou transferir o motorista", async () => {
+  const db = dbFor();
+  const route = await startRoute(db, actor, routeData());
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "drivers", "d1"), { active: false, storeId: "Loja B" });
+  });
+  await assert.rejects(startRoute(db, actor, routeData("v2", "d1")));
+  await closeRoute(db, actor, route.id, { status: "finalizada", endKm: 140, destino: "Loja", observacoes: null });
+  const driver = (await getDoc(doc(db, "drivers", "d1"))).data();
+  assert.equal(driver?.active, false);
+  assert.equal(driver?.storeId, "Loja B");
+  assert.equal(driver?.activeRouteId, null);
+  assert.equal((await getDoc(doc(db, "routes", route.id))).data()?.storeId, "Loja A");
+});
+
+test("somente administrador encerra rota antiga cuja loja historica difere do veiculo", async () => {
+  const db = dbFor();
+  const route = await startRoute(db, actor, routeData());
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), "routes", route.id), { storeId: "Loja B" });
+  });
+  const input = { status: "finalizada" as const, endKm: 140, destino: "Loja", observacoes: null };
+  await assert.rejects(closeRoute(db, actor, route.id, input));
+  await closeRoute(dbFor(admin.id), admin, route.id, input);
+  const saved = (await getDoc(doc(dbFor(admin.id), "routes", route.id))).data();
+  assert.equal(saved?.storeId, "Loja B");
+  assert.equal(saved?.status, "finalizada");
+});
+
 test("rota e manutencao disputando o mesmo veiculo nao coexistem", async () => {
   const results = await Promise.allSettled([
     startRoute(dbFor(), actor, routeData()), startMaintenance(dbFor(), actor, maintenanceData()),
@@ -289,7 +318,7 @@ test("edicao cadastral com KM obsoleto nao sobrescreve abastecimento recente", a
 
 test("preparacao detecta conflitos e preserva maior KM sem apagar historicos", () => {
   const data = { vehicles: [{ id: "v1", currentKm: 100, storeId: "Loja A" }], drivers: [{ id: "d1", storeId: "Loja A", active: true }],
-    routes: [{ id: "r1", vehicleId: "v1", driverId: "d1", status: "em_andamento", startKm: 120 }],
+    routes: [{ id: "r1", vehicleId: "v1", driverId: "d1", storeId: "Loja A", status: "em_andamento", startKm: 120 }],
     maintenances: [], fuelings: [{ vehicleId: "v1", odometerKm: 150 }] };
   const plan = planFleetMigration(data);
   assert.equal(plan.conflicts.length, 0);
@@ -298,6 +327,12 @@ test("preparacao detecta conflitos e preserva maior KM sem apagar historicos", (
     drivers: data.drivers.map((row) => ({ ...row, ...plan.changes.find((change: { collection: string }) => change.collection === "drivers")?.patch })) };
   assert.equal(planFleetMigration(prepared).changes.length, 0);
   assert.ok(planFleetMigration({ ...data, routes: [...data.routes, { ...data.routes[0], id: "r2" }] }).conflicts.length > 0);
+  const legacy = planFleetMigration({ ...data, drivers: [{ ...data.drivers[0], active: false, storeId: "Loja B" }] });
+  assert.equal(legacy.conflicts.length, 0);
+  assert.equal(legacy.warnings.length, 1);
+  assert.equal(legacy.changes.find(row => row.collection === "drivers")?.patch.active, false);
+  assert.equal(legacy.changes.find(row => row.collection === "drivers")?.patch.activeRouteId, "r1");
+  assert.equal(legacy.changes.some(row => Object.hasOwn(row.patch, "storeId")), false);
 });
 
 test("utilitario simula sem gravar e prepara cadastros antigos com backup", { timeout: 60_000 }, async (context) => {

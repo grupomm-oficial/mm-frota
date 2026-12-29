@@ -46,6 +46,7 @@ fleet-backup-*.json
 # Roteiro privado de backup de produção (contém metadados do ambiente real).
 /docs/backup-e-restauracao.md
 *.mmfb
+/.mm-frota-backup-status.txt
 /.next-readonly/
 
 # Capturas locais da revisão visual.

@@ -539,7 +539,9 @@ service cloud.firestore {
         request.resource.data.startKm >= linkedVehicleKm(request.resource.data) &&
         routeLocksMatch(routeId, request.resource.data) && hasAudit("routes", routeId, null, request.resource.data);
       allow update: if validRoute(request.resource.data) && preservesRecordVehicleStore() &&
-        (resource.data.status != "em_andamento" || matchesLinkedVehicleStore(request.resource.data)) &&
+        (resource.data.status != "em_andamento" || matchesLinkedVehicleStore(request.resource.data) ||
+          (isAdmin() && request.resource.data.status in ["finalizada", "cancelada"] &&
+            request.resource.data.driverId == resource.data.driverId)) &&
         routeLocksMatch(routeId, request.resource.data) &&
         hasAudit("routes", routeId, resource.data, request.resource.data) &&
         (resource.data.status != "em_andamento" || request.resource.data.status != "finalizada" ||

@@ -18,6 +18,8 @@ Novos veiculos/motoristas ja recebem `operationsVersion: 1` e reservas vazias. C
 
 O utilitario `scripts/prepare-fleet.mjs` le os dados, detecta veiculos/motoristas em mais de uma rota, sobreposicao de rota/manutencao, referencias ausentes e lojas divergentes. Preserva a maior quilometragem encontrada e vincula as operacoes abertas sem excluir historicos. Por padrao, apenas simula.
 
+Rotas legadas ja abertas com motorista inativo ou de outra loja geram aviso e preservam a reserva existente, sem reativar, transferir motorista, alterar loja historica ou cancelar rota automaticamente. O inicio de novas rotas continua exigindo motorista ativo e da mesma loja. Quando a loja historica registrada na rota difere da loja atual do veiculo, somente o administrador pode encerrar essa rota com o KM real e auditoria; a loja historica nao muda. Loja historica ausente, vinculos inexistentes e reservas simultaneas continuam bloqueando a preparacao ate revisao.
+
 1. Execute `npm ci` e as verificacoes abaixo.
 2. Em uma janela sem lancamentos, faca backup do Firestore pelo procedimento da operacao. Configure credenciais administrativas por Application Default Credentials ou `GOOGLE_APPLICATION_CREDENTIALS` em um terminal local seguro.
 3. Simule explicitamente no projeto desejado:

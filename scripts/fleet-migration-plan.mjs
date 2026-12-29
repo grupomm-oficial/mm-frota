@@ -2,6 +2,7 @@
 export function planFleetMigration({ vehicles, drivers, routes, maintenances, fuelings }) {
   const changes = [];
   const conflicts = [];
+  const warnings = [];
   const vehicleById = new Map(vehicles.map((row) => [row.id, row]));
   const driverById = new Map(drivers.map((row) => [row.id, row]));
   const vehicleRoutes = new Map();
@@ -20,8 +21,14 @@ export function planFleetMigration({ vehicles, drivers, routes, maintenances, fu
       conflicts.push(`Rota ${route.id}: veiculo ou motorista inexistente.`);
       continue;
     }
+    // A legacy route already exists. Reserve its actual driver without changing
+    // either user's store/active status. New route starts remain strictly checked.
     if (vehicle.storeId !== driver.storeId || driver.active === false)
-      conflicts.push(`Rota ${route.id}: motorista inativo ou loja divergente.`);
+      warnings.push(`Rota ${route.id}: motorista inativo ou loja divergente; preservar e encerrar normalmente.`);
+    if (typeof route.storeId !== "string" || !route.storeId.trim())
+      conflicts.push(`Rota ${route.id}: loja historica ausente; requer revisao.`);
+    else if (route.storeId !== vehicle.storeId)
+      warnings.push(`Rota ${route.id}: loja historica divergente; encerramento somente pelo administrador.`);
     reserve(vehicleRoutes, route.vehicleId, route.id, "Veiculo");
     reserve(driverRoutes, route.driverId, route.id, "Motorista");
   }
@@ -57,5 +64,5 @@ export function planFleetMigration({ vehicles, drivers, routes, maintenances, fu
   for (const driver of drivers) add("drivers", driver, {
     operationsVersion: 1, activeRouteId: driverRoutes.get(driver.id) ?? null, active: driver.active !== false,
   });
-  return { changes, conflicts };
+  return { changes, conflicts, warnings };
 }
