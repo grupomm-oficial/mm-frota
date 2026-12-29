@@ -1,7 +1,7 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
+import { FleetIdentity } from "./FleetIdentity";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight, Building2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -41,19 +41,7 @@ export function FleetSidebar({
         className="fleet-brand"
         aria-label="MM Frota — abrir Rotas"
       >
-        <span className="fleet-brand-mark">
-          <Image
-            src="/mm-frota-logo.png"
-            alt=""
-            width={42}
-            height={42}
-            priority
-          />
-        </span>
-        <span>
-          <strong>Grupo MM</strong>
-          <small>Gestão de frotas</small>
-        </span>
+        <FleetIdentity tone="dark" />
       </Link>
       <div className="fleet-sidebar-label">
         <Building2 size={15} />

@@ -12,7 +12,7 @@ import {
   query,
   where,
   updateDoc,
-} from "firebase/firestore";
+} from "@/lib/firestore-guard";
 import { useAuth } from "@/context/AuthContext";
 import { Card } from "@/components/ui/card";
 import {

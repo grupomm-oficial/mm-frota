@@ -1,6 +1,8 @@
 // Shared by the login screen and isolated integration tests.
-import { signInWithEmailAndPassword, signOut, updatePassword, type Auth } from "firebase/auth";
-import { doc, getDocFromServer, serverTimestamp, updateDoc, type Firestore } from "firebase/firestore";
+import { signInWithEmailAndPassword, signOut, updatePassword, type Auth } from "@/lib/auth-guard";
+import { doc, getDocFromServer, serverTimestamp, updateDoc, type Firestore } from "@/lib/firestore-guard";
+
+import { isReadOnlyPreview } from "./read-only-preview";
 
 export class FleetLoginError extends Error {}
 
@@ -25,7 +27,7 @@ export async function signInFleetUser(auth: Auth, db: Firestore, username: strin
     if (!snap.exists()) throw new FleetLoginError("Conta configurada incorretamente. Contate o administrador.");
     const user = snap.data();
     if (user.active === false) throw new FleetLoginError("Seu acesso está inativo. Procure a administração.");
-    await updateDoc(ref, { lastLoginAt: serverTimestamp() }).catch((error) => {
+    if (!isReadOnlyPreview) await updateDoc(ref, { lastLoginAt: serverTimestamp() }).catch((error) => {
       console.warn("Não foi possível registrar o horário de acesso:", error);
     });
     return { uid: credential.user.uid, role: user.role === "admin" ? "admin" as const : "user" as const,

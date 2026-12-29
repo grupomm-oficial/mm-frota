@@ -20,12 +20,12 @@ export function FleetLoadingIndicator({
         compact && "rounded-2xl border border-border bg-card shadow-sm",
       )}
     >
-      <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-white p-2">
+      <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-[#121c2b] p-1">
         <Image src="/mm-frota-logo.png" alt="" width={48} height={48} />
         <span className="absolute -bottom-2 -right-2 rounded-full border border-border bg-card p-1.5">
           <LoaderCircle
             size={16}
-            className="text-blue-600 motion-safe:animate-spin dark:text-blue-300"
+            className="text-[#937200] motion-safe:animate-spin dark:text-[#ffda00]"
           />
         </span>
       </div>

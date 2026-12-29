@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import {
   ArrowRight,
   Eye,
@@ -15,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { StatusBanner } from "./StatusBanner";
 import { ThemeToggle } from "./ThemeToggle";
+import { FleetIdentity } from "./FleetIdentity";
 
 type Props = {
   username: string;
@@ -34,19 +34,7 @@ export function LoginScreen(props: Props) {
         className="fleet-login-story"
         aria-label="MM Frota, gestão de frotas do Grupo MM"
       >
-        <div className="fleet-login-brand">
-          <Image
-            src="/mm-frota-logo.png"
-            alt="Grupo MM"
-            width={54}
-            height={54}
-            priority
-          />
-          <div>
-            <strong>MM Frota</strong>
-            <span>GESTÃO DE FROTAS · GRUPO MM</span>
-          </div>
-        </div>
+        <FleetIdentity tone="dark" className="fleet-login-identity" />
         <div className="fleet-login-story-content">
           <span className="fleet-login-eyebrow">
             <span />
@@ -100,18 +88,7 @@ export function LoginScreen(props: Props) {
           <ThemeToggle compact />
         </div>
         <div className="fleet-login-form">
-          <div className="mb-9 flex items-center gap-3 lg:hidden">
-            <Image
-              src="/mm-frota-logo.png"
-              alt="Grupo MM"
-              width={45}
-              height={45}
-              priority
-            />
-            <span className="text-xl font-semibold tracking-tight">
-              MM Frota
-            </span>
-          </div>
+          <div className="mb-9 lg:hidden"><FleetIdentity /></div>
           <p className="fleet-page-eyebrow">BEM-VINDO AO MM FROTA</p>
           <h2 className="text-[30px] font-semibold tracking-tight">
             Acesse sua operação

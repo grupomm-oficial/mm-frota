@@ -6,7 +6,7 @@ Sistema de gestao de frotas em Next.js, React e Firebase Authentication/Firestor
 
 Requisitos: Node.js 24 e npm. Instale as dependencias com `npm ci` e inicie com `npm run dev`.
 
-O cliente usa o projeto Firebase configurado em `lib/firebase.ts`. Os testes usam exclusivamente o emulador e dados ficticios.
+O cliente usa as variaveis `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` e `NEXT_PUBLIC_FIREBASE_APP_ID`. Configure os valores do projeto autorizado em `.env.local` (ignorado pelo Git) ou no ambiente de build de producao. Estas variaveis fazem parte do cliente web e nao devem conter credenciais de administrador. Nao configure o Firebase real em previews de homologacao. Os testes usam exclusivamente o emulador e dados ficticios.
 
 ## Verificacoes
 

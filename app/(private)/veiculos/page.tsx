@@ -11,7 +11,7 @@ import {
   deleteDoc,
   doc,
   getDocs,
-} from "firebase/firestore";
+} from "@/lib/firestore-guard";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";

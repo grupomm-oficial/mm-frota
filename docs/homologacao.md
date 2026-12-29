@@ -102,6 +102,9 @@ dados de producao antes de fazer testes. Nao mescle na main nesta etapa.
 
 ## 4. Backup e preparacao para producao (nao executar durante homologacao)
 
+O procedimento detalhado, incluindo o ensaio automatizado de exportação e restauração
+fictícia, está em [Backup e recuperação](backup-e-restauracao.md).
+
 - Confirme o projeto e o responsavel pelo backup, com credenciais autorizadas.
 - Faca uma exportacao gerenciada do Firestore para armazenamento privado e
   verifique sua conclusao; registre a data e o local seguro. Verifique tambem

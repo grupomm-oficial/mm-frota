@@ -1,0 +1,144 @@
+/* Identidade MM Frota — marca institucional, amarelo de ação e grafite. */
+html:root {
+  --mm-yellow: #ffda00;
+  --mm-yellow-hover: #f5c900;
+  --mm-ink: #162132;
+  --mm-brand-dark: #142031;
+  --mm-brand-deep: #0c1522;
+  --mm-tint: #fff7cc;
+  --background: #f3f5f7;
+  --app-panel-bg: #fff;
+  --app-panel-shadow: 0 3px 12px rgb(22 33 50 / .045);
+}
+html.dark {
+  --background: #0d1522;
+  --mm-tint: #3a3217;
+  --app-panel-bg: #172333;
+  --app-panel-shadow: 0 4px 16px rgb(0 0 0 / .13);
+}
+
+.fleet-identity { display: inline-flex; min-width: 0; align-items: center; gap: 11px; line-height: 1; text-align: left; }
+.fleet-identity-mark {
+  display: grid; place-items: center; flex: none; width: 49px; height: 49px;
+  border: 1px solid #ffffff20; border-radius: 13px; background: #0b1420;
+  box-shadow: 0 3px 9px #00000017; overflow: hidden;
+}
+.fleet-identity-mark img { width: 52px; height: 52px; max-width: none; object-fit: contain; }
+.fleet-identity-copy { display: block; min-width: 0; }
+.fleet-identity-copy strong, .fleet-brand .fleet-identity-copy strong {
+  display: block; margin: 0; color: var(--foreground); font-size: 20px; font-weight: 800;
+  line-height: 1; letter-spacing: -.075em; white-space: nowrap;
+}
+.fleet-identity-copy strong em { font-style: normal; color: #886700; letter-spacing: -.042em; }
+.fleet-identity-copy small, .fleet-brand .fleet-identity-copy small {
+  display: block; margin-top: 7px; color: var(--muted-foreground); font-size: 10px;
+  font-weight: 550; line-height: 1.2; letter-spacing: 0; white-space: nowrap;
+}
+.fleet-identity[data-tone="dark"] .fleet-identity-copy strong { color: #fff; }
+.fleet-identity[data-tone="dark"] .fleet-identity-copy strong em, .dark .fleet-identity-copy strong em { color: var(--mm-yellow); }
+.fleet-identity[data-tone="dark"] .fleet-identity-copy small { color: #aebbcf; }
+.fleet-sidebar {
+  background: linear-gradient(155deg, #1b2b40 0%, #101b2a 55%, #0e1725 100%);
+  border-right-color: #304055; padding-inline: 12px;
+}
+.fleet-sidebar .fleet-brand { padding: 0 8px 15px; }
+.fleet-sidebar .fleet-identity-copy strong { font-size: 21px; }
+.fleet-sidebar-label { margin-top: 13px; padding: 15px 0 8px; border-top-color: #ffffff17; }
+.fleet-nav-section > h2 { color: #9eaec3; }
+.fleet-nav-link { color: #c7d2df; border-radius: 11px; }
+.fleet-nav-link > svg { color: #a4b5ca; }
+.fleet-nav-link:hover { background: #ffffff0d; }
+.fleet-nav-link.is-active { box-shadow: 0 6px 18px #00000020; }
+.fleet-sidebar-footer { border-top-color: #ffffff17; }
+.fleet-sidebar-footer a { color: #b3bfd0; }
+.fleet-topbar { background: var(--card); }
+.fleet-account-avatar { border: 0; border-radius: 10px; box-shadow: inset 0 -2px 0 #b4910020; }
+
+/* A assinatura se repete em cada aba, sem adicionar novos controles. */
+.fleet-page-header {
+  isolation: isolate; min-height: 132px; padding: 23px 26px;
+  background: linear-gradient(112deg, #152235 0%, #1b2d43 72%, #263c52 100%);
+  border: 1px solid #2e4055; border-radius: 18px; color: #f6f8fb;
+  box-shadow: 0 7px 20px #17233712;
+}
+.fleet-page-header::before { width: 4px; background: var(--mm-yellow); z-index: -1; }
+.fleet-page-header::after {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset: 0 0 0 auto; width: 35%; opacity: .65;
+  background: repeating-linear-gradient(124deg, transparent 0 36px, #ffffff0b 36px 38px, transparent 38px 59px);
+  mask-image: linear-gradient(to right, transparent, #000);
+}
+.fleet-page-header .fleet-page-eyebrow { color: #d4dfe9; font-size: 11px; font-weight: 600; letter-spacing: .055em; }
+.fleet-page-header .app-title { color: #fff; font-weight: 720; letter-spacing: -.045em; }
+.fleet-page-header .app-subtitle { color: #d1dce8; }
+.fleet-page-header .fleet-page-icon { color: #152238; background: var(--mm-yellow); border-radius: 12px; box-shadow: 0 3px 8px #00000012; }
+.fleet-page-header .fleet-page-actions { flex-shrink: 0; }
+.fleet-page-header .fleet-page-actions [data-slot="button"] { min-height: 44px; border-radius: 11px; }
+.fleet-page-header .fleet-page-actions [data-slot="button"].bg-white { border-color: #d8e1e9; }
+.fleet-page-header .app-chip { color: #f1f5f9; background: #ffffff16; border-color: #ffffff26; }
+.dark .fleet-page-header { border-color: #35465e; background: linear-gradient(112deg, #1c2a3f, #22354b 100%); }
+
+/* Cards neutros com contraste e leitura numérica consistente. */
+.fleet-metric { border-radius: 14px; }
+.fleet-metric-title { letter-spacing: -.01em; }
+.fleet-metric-value { font-variant-numeric: tabular-nums; font-weight: 750; }
+.fleet-metric[data-accent="yellow"] { border-top: 3px solid var(--mm-yellow); }
+.fleet-metric[data-accent="green"] { border-top: 3px solid #269b67; }
+.fleet-metric[data-accent="blue"] { border-top: 3px solid #4d79c8; }
+.fleet-metric[data-accent="red"] { border-top: 3px solid #db5e53; }
+.fleet-metric[data-accent="slate"] { border-top: 3px solid #94a3b8; }
+.fleet-stat-strip .fleet-metric { border-top-width: 0; }
+.fleet-mobile-nav { border-top: 1px solid var(--border); box-shadow: 0 -7px 24px #18243a0d; }
+.fleet-mobile-nav a { border-radius: 11px; }
+.fleet-mobile-nav a.is-active { box-shadow: inset 0 -2px 0 #a8860021; }
+.dark .fleet-mobile-nav a.is-active { background: var(--mm-yellow); color: var(--mm-ink); }
+.dark .fleet-mobile-nav a.is-active svg { color: var(--mm-ink); }
+.fleet-module-link { background: var(--card); }
+.fleet-module-link h2 { letter-spacing: -.02em; }
+.fleet-module-icon { border: 1px solid #dfbb0030; }
+
+/* Entrada com o mesmo selo de marca e um grafismo discreto de vias. */
+.fleet-login-story { isolation: isolate; background: linear-gradient(140deg, #1e334d, #111d2d 56%, #0c1522); }
+.fleet-login-story::after {
+  content: ""; position: absolute; z-index: -1; width: 72%; height: 70%; right: -40%; bottom: -40%;
+  transform: rotate(-28deg); border: 2px solid #ffffff0e; border-radius: 48px;
+  box-shadow: 0 0 0 22px #ffffff06, 0 0 0 70px #ffffff06, 0 0 0 111px #ffda0009;
+  pointer-events: none;
+}
+.fleet-login-identity { position: relative; }
+.fleet-login-identity .fleet-identity-mark { height: 63px; width: 63px; border-radius: 17px; }
+.fleet-login-identity .fleet-identity-mark img { height: 68px; width: 68px; }
+.fleet-login-identity .fleet-identity-copy strong { font-size: 27px; }
+.fleet-login-identity .fleet-identity-copy small { font-size: 11px; }
+.fleet-login-story h1 { font-weight: 700; letter-spacing: -.055em; }
+.fleet-login-benefits p { color: #aebed1; }
+.fleet-login-benefits > div > span { border-color: #ffffff1c; background: #ffffff0c; }
+.fleet-login-story-footer { color: #a8b5c8; }
+
+@media (max-width: 639px) {
+  .fleet-main { padding-top: 13px; }
+  .fleet-page-header { min-height: auto; padding: 17px 15px; gap: 13px; border-radius: 15px; }
+  .fleet-page-header .fleet-page-eyebrow { font-size: 10px; margin-bottom: 5px; }
+  .fleet-page-header .fleet-page-icon { width: 36px; height: 36px; border-radius: 10px; }
+  .fleet-page-header .app-title { font-size: clamp(23px, 6vw, 28px); }
+  .fleet-page-header .app-subtitle { font-size: 13px; line-height: 1.48; }
+  .fleet-page-header .fleet-page-actions { width: 100%; flex-wrap: wrap; }
+  .fleet-page-header .fleet-page-actions [data-slot="button"] { min-height: 44px; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric:not(.fleet-metric-hero):not(:has(.fleet-metric-aside)) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+    column-gap: 10px; align-content: center; align-items: center; padding: 11px 13px; min-height: 78px;
+    border-top-width: 1px; border-left-width: 3px;
+  }
+  .grid:not(.fleet-stat-strip) > .fleet-metric[data-accent="yellow"] { border-left-color: var(--mm-yellow); }
+  .grid:not(.fleet-stat-strip) > .fleet-metric[data-accent="green"] { border-left-color: #269b67; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric[data-accent="blue"] { border-left-color: #4d79c8; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric[data-accent="red"] { border-left-color: #db5e53; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric:not(.fleet-metric-hero):not(:has(.fleet-metric-aside)) .fleet-metric-title { grid-column: 1; grid-row: 1; justify-content: flex-start; font-size: 12px; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric:not(.fleet-metric-hero):not(:has(.fleet-metric-aside)) .fleet-metric-symbol { order: -1; width: 27px; height: 27px; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric:not(.fleet-metric-hero):not(:has(.fleet-metric-aside)) .fleet-metric-symbol svg { width: 16px; height: 16px; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric:not(.fleet-metric-hero):not(:has(.fleet-metric-aside)) .fleet-metric-value { grid-column: 2; grid-row: 1 / span 2; margin: 0; font-size: clamp(19px, 5vw, 24px); text-align: right; }
+  .grid:not(.fleet-stat-strip) > .fleet-metric:not(.fleet-metric-hero):not(:has(.fleet-metric-aside)) .fleet-metric-helper { grid-column: 1; grid-row: 2; margin-top: 3px; font-size: 11px; line-height: 1.35; }
+  .fleet-stat-strip .fleet-metric { min-height: 111px; }
+  .fleet-login-form .fleet-identity-mark { width: 54px; height: 54px; }
+  .fleet-login-form .fleet-identity-mark img { width: 58px; height: 58px; }
+}

@@ -56,6 +56,10 @@ export function FleetOperationsReview({ initialSection = "/rotas" }: { initialSe
   function openClosingDemo() {
     setDemoEndKm("45320"); setDemoDestination("Unidade Centro"); setDemoNotes(""); setDemoError(""); setCloseReview(null); setCloseOpen(true);
   }
+  function openEntryDemo() {
+    setVehicleId(""); setDriverId(""); setOrigin(""); setDestination("");
+    setKm(""); setTotal(""); setPrice(""); setService(""); setOpen(true);
+  }
   function reviewDemo(event: React.FormEvent) {
     event.preventDefault();
     const end = parseClosingOdometer(demoEndKm);
@@ -84,7 +88,7 @@ export function FleetOperationsReview({ initialSection = "/rotas" }: { initialSe
         <main className="fleet-main">
           <div className="mb-5"><div className="design-review-notice"><span><strong>Prévia visual</strong> · Dados fictícios. Nenhum registro é enviado.</span></div></div>
           {section === "/gerenciamento" ? <ManagementContent isAdmin onNavigate={navigate} /> : !isOperation ? <SecondaryPreview key={section} section={section} /> : <div className="app-page">
-            <PageHeader eyebrow="Operação da frota" title={isRoutes ? "Rotas da frota" : label} description={isRoutes ? "Inicie uma saída, acompanhe as rotas em andamento e registre o retorno." : isFuel ? "Registre os abastecimentos e acompanhe os gastos." : "Organize os serviços e acompanhe a disponibilidade dos veículos."} icon={Icon} actions={<Button size="lg" onClick={() => setOpen(true)}><Plus size={18} />{title}</Button>} />
+            <PageHeader eyebrow="Operação da frota" title={isRoutes ? "Rotas da frota" : label} description={isRoutes ? "Inicie uma saída, acompanhe as rotas em andamento e registre o retorno." : isFuel ? "Registre os abastecimentos e acompanhe os gastos." : "Organize os serviços e acompanhe a disponibilidade dos veículos."} icon={Icon} actions={<Button size="lg" onClick={openEntryDemo}><Plus size={18} />{title}</Button>} />
             <div className="grid gap-3 sm:grid-cols-3">{metrics.map(([label, value, helper], i) => <MetricCard key={label} label={label} value={value} helper={helper} icon={i === 1 ? Gauge : Icon} accent={i === 0 ? "yellow" : i === 1 ? "green" : "blue"} />)}</div>
             <section className="app-panel overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5"><div><h2 className="text-lg font-semibold">{isRoutes ? "Rotas em andamento" : "Registros recentes"}</h2><p className="mt-1 text-sm text-muted-foreground">{isRoutes ? "Finalize a rota após conferir a leitura do hodômetro." : "Acompanhe os detalhes da operação."}</p></div>{isRoutes && <Button variant="outline" size="sm" onClick={() => navigate("/rotas/realizadas")}>Ver histórico</Button>}</div>

@@ -1,4 +1,4 @@
-import { collection, doc, getDocsFromServer, orderBy, query, runTransaction, serverTimestamp, type Firestore } from "firebase/firestore";
+import { collection, doc, getDocsFromServer, orderBy, query, runTransaction, serverTimestamp, type Firestore } from "@/lib/firestore-guard";
 import { getMonthBounds, type ReportAnalytics } from "./reporting";
 
 export type ClosingActor = { id: string; name: string; role?: string };

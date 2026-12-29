@@ -5,8 +5,8 @@ import {
   setPersistence,
   signOut,
   type Auth,
-} from "firebase/auth";
-import { doc, getDocFromServer, type Firestore } from "firebase/firestore";
+} from "@/lib/auth-guard";
+import { doc, getDocFromServer, type Firestore } from "@/lib/firestore-guard";
 import {
   generateAccessPassword,
   registerUserProfile,

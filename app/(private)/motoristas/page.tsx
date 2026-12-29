@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import { db } from "@/lib/firebase";
@@ -9,7 +9,7 @@ import {
   updateDoc,
   deleteDoc,
   doc,
-} from "firebase/firestore";
+} from "@/lib/firestore-guard";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
 import { MetricCard } from "@/components/layout/MetricCard";

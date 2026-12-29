@@ -3,6 +3,7 @@
 @import "../styles/workspace.css";
 @import "../styles/operations.css";
 @import "../styles/refinement.css";
+@import "../styles/identity.css";
 
 @custom-variant dark (&:is(.dark *));
 

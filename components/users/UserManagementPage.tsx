@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { collection, onSnapshot } from "firebase/firestore";
-import { sendPasswordResetEmail } from "firebase/auth";
+import { collection, onSnapshot } from "@/lib/firestore-guard";
+import { sendPasswordResetEmail } from "@/lib/auth-guard";
 import {
   ArrowDownUp,
   ArrowRight,

@@ -1,7 +1,7 @@
 import {
   collection, doc, runTransaction, serverTimestamp,
   type DocumentData, type Firestore, type Transaction,
-} from "firebase/firestore";
+} from "@/lib/firestore-guard";
 
 export type FleetActor = { id: string; name: string; role?: string };
 type FleetCollection = "routes" | "fuelings" | "maintenances";

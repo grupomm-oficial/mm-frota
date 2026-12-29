@@ -7,7 +7,7 @@ import {
   type DocumentData,
   type Firestore,
   type Transaction,
-} from "firebase/firestore";
+} from "@/lib/firestore-guard";
 
 export type AccessRole = "admin" | "user";
 export type AccessActor = { id: string; name: string };

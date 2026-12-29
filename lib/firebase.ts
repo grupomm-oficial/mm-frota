@@ -4,18 +4,21 @@ import { connectFirestoreEmulator, initializeFirestore } from "firebase/firestor
 
 // ⚠️ Configuração correta do SEU projeto Firebase
 const productionConfig = {
-  apiKey: "AIzaSyDuROSLADRcBV48gW05PCgefg0tDJtoYdM",
-  authDomain: "grupomm-frota-69a09.firebaseapp.com",
-  projectId: "grupomm-frota-69a09",
-  storageBucket: "grupomm-frota-69a09.appspot.com", // 🔥 corrigido!
-  messagingSenderId: "522499273582",
-  appId: "1:522499273582:web:17ef5a7a3181b70313877f",
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
 // Homologação nunca usa as credenciais, projeto ou serviços de produção.
 export const isFleetEmulator = process.env.NEXT_PUBLIC_MM_FROTA_EMULATOR === "1";
 if (isFleetEmulator && process.env.NODE_ENV !== "development") {
   throw new Error("O modo de homologação só pode ser usado no servidor de desenvolvimento.");
+}
+if (!isFleetEmulator && Object.values(productionConfig).some(value => !value)) {
+  throw new Error("Configuração Firebase incompleta. Confira as variáveis do ambiente de build.");
 }
 const firebaseConfig = isFleetEmulator ? {
   apiKey: "demo-mm-frota-local",

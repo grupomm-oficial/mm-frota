@@ -43,6 +43,10 @@ next-env.d.ts
 # Dados e logs locais da preparacao/testes (nunca versionar dados reais).
 fleet-backup-*.json
 *-debug.log
+# Roteiro privado de backup de produção (contém metadados do ambiente real).
+/docs/backup-e-restauracao.md
+*.mmfb
+/.next-readonly/
 
 # Capturas locais da revisão visual.
 /artifacts/revisao-visual/
