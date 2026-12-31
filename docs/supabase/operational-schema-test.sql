@@ -6,6 +6,8 @@ insert into stores values ('s1','Loja A',true),('s2','Loja B',true);
 insert into users values ('firebase-admin','Admin',null,null),('firebase-user','User',null,null),('other','Other',null,null),('inactive','Inactive',null,null);
 insert into memberships values ('firebase-admin','admin',true,'s1'),('firebase-user','user',true,'s1'),('other','user',true,'s2'),('inactive','user',false,'s1');
 insert into usernames values ('fixture-login','firebase-user','u@example.invalid');
+insert into legacy_login_indexes values ('legacy-fixture-login','missing-profile','fixture@example.invalid','PROFILE_NOT_FOUND');
+insert into legacy_monthly_summaries(month_key,total_cost,typed_snapshot) values ('2026-11',10,'{"t":"map","v":[]}'::jsonb);
 insert into vehicles values ('v1','s1','FIX-1','Fixture',100,true),('v2','s2','FIX-2','Fixture',200,true),('v3','s1','FIX-3','Fixture',500,true),('v4','s1','FIX-4','Fixture',500,true);
 insert into vehicle_responsibles values ('v1','firebase-user'),('v2','other'),('v1','inactive');
 insert into drivers values ('d1','Driver A','s1',true,'firebase-user'),('d2','Driver B','s2',true,'other');
@@ -62,6 +64,8 @@ do $$ begin
   update operations set status='cancelada',canceled_at=now(),cancel_reason='Fixture' where id='cancel-test';
   if (select end_km from operations where id='cancel-test') is not null then raise exception 'Cancellation changed KM'; end if;
   if (select count(*) from monthly_versions)<>2 then raise exception 'Lost version'; end if;
+  begin delete from legacy_monthly_summaries; raise exception 'Legacy summary deletion accepted'; exception when integrity_constraint_violation then null; end;
+  begin insert into operations(kind,id,historical_vehicle_id,driver_id,store_id,status,start_km,start_at) values ('route','badlegacy','deleted-vehicle','d1','s1','em_andamento',100,now()); raise exception 'Active orphan accepted'; exception when check_violation then null; end;
 end $$;
 
 set local role authenticated;
@@ -70,6 +74,8 @@ do $$ begin
   if (select count(*) from users)<>1 or (select count(*) from vehicles)<>1 or (select count(*) from operations)<>2 or (select count(*) from fuelings)<>1 or (select count(*) from drivers)<>2 or (select count(*) from routes)<>1 or (select count(*) from maintenances)<>0 then raise exception 'User scope mismatch'; end if;
   if (select count(*) from monthly_versions)<>0 or (select count(*) from audit_logs)<>0 then raise exception 'Admin data leaked'; end if;
   begin perform * from usernames; raise exception 'Login directory exposed'; exception when insufficient_privilege then null; end;
+  begin perform * from legacy_login_indexes; raise exception 'Orphaned login exposed'; exception when insufficient_privilege then null; end;
+  if (select count(*) from legacy_monthly_summaries)<>0 then raise exception 'Legacy summary exposed'; end if;
   begin update vehicles set current_km=0; raise exception 'Direct write exposed'; exception when insufficient_privilege then null; end;
   begin perform * from mm_frota_import.documents; raise exception 'Archive exposed'; exception when insufficient_privilege then null; end;
 end $$;

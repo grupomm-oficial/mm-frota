@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {planProjection} from "./projection-plan.mjs";
+import {planProjection,normalizeHistoricalDate} from "./projection-plan.mjs";
 const encode=x=>x===null||typeof x==="boolean"||typeof x==="string"?x:typeof x==="number"?{t:"number",v:String(x)}:Array.isArray(x)?{t:"array",v:x.map(encode)}:{t:"map",v:Object.entries(x).map(([k,v])=>[k,encode(v)])};
 const doc=(path,fields)=>({path,fields:encode(fields)});
 const actor={responsibleUserId:"fixture-user",responsibleUserName:"Fixture"};
@@ -40,7 +40,7 @@ test("projects every known root and all monthly revisions, preserves IDs, raw fi
 test("invalid references, distance mismatch, revisions and unclassified data fail closed without deleting source",()=>{
  const bad=fixture.filter(d=>d.path!=="monthlySummaries/2026-12/versions/fixture-rev2");
  bad.push(doc("routes/bad",{...vehicle,driverId:"fixture-d",driverName:"Fixture",status:"finalizada",startKm:100,endKm:110,distanceKm:999,startAt:instant,endAt:instant}));
- bad.push(doc("fuelings/bad",{...vehicle,vehicleId:"missing",date:instant,odometerKm:1,liters:1,pricePerL:1,total:1}));
+ bad.push(doc("routes/bad-open",{...vehicle,vehicleId:"missing",driverId:"fixture-d",driverName:"Fixture",status:"em_andamento",startKm:100,startAt:instant}));
  bad.push(doc("unknown/legacy",{secret:"fixture-only"}));
  const p=planProjection(bad);
  assert.equal(p.summary.archiveDocuments,bad.length);
@@ -69,4 +69,53 @@ test("source of an invalid projected type remains in archive, no credential mate
 test("PostgreSQL fixture imports projected rows and confirms private archive readback before rollback",{skip:process.env.MM_FROTA_PROJECTION_SQL!=="1"},async()=>{
  const {checkFixtureInPostgres}=await import("./projection-sql.mjs");
  assert.equal(checkFixtureInPostgres(fixture,planProjection(fixture)),true);
+});
+
+const legacyFixtures=[
+ doc("usernames/old-login",{email:"old@example.invalid",userId:"deleted-profile"}),
+ doc("drivers/legacy-driver",{name:"Fixture old driver",storeId:"fixture-store",active:true,responsibleUserId:"deleted-profile"}),
+ doc("routes/legacy-route",{...vehicle,vehicleId:"deleted-vehicle",driverId:"deleted-driver",driverName:"Historic driver",responsibleUserId:"deleted-profile",status:"finalizada",startKm:10,endKm:20,distanceKm:10,startAt:"2026-12-29T10:00",endAt:"2026-12-29T10:30"}),
+ doc("routes/legacy-cancel",{...vehicle,driverId:"fixture-d",driverName:"Fixture driver",status:"cancelada",startKm:10,startAt:instant}),
+ doc("fuelings/legacy-fueling",{...vehicle,vehicleId:"deleted-vehicle",responsibleUserId:"deleted-profile",date:"2026-12-29T11:12",odometerKm:120,liters:10,pricePerLiter:5,totalCost:50}),
+ doc("maintenances/legacy-maintenance",{...vehicle,date:"2026-12-29T10:00",odometerKm:130,endDate:"2026-12-29T14:00",endKm:155,cost:10,status:"concluida"}),
+ doc("monthlySummaries/2026-11",{monthKey:"2026-11",totalKmRodado:120,totalLitros:20,totalCombustivel:100,totalManutencao:25,totalCusto:125}),
+];
+test("datetime-local history respects the business timezone without guessing earlier timezones",()=>{
+ assert.equal(normalizeHistoricalDate("2026-12-29T12:34"),"2026-12-29T12:34:00-03:00");
+ assert.equal(normalizeHistoricalDate("2026-12-29T12:34:00.123456Z"),"2026-12-29T12:34:00.123456Z");
+ assert.throws(()=>normalizeHistoricalDate("2026-02-30T11:00"),/INVALID_DATE/);
+ assert.throws(()=>normalizeHistoricalDate("2018-12-29T12:34"),/AMBIGUOUS_HISTORICAL_TIMEZONE/);
+});
+test("legacy historical references, cancellations, date forms, login quarantine and unversioned closing are preserved without inventing live records",()=>{
+ const data=[...fixture,...legacyFixtures], p=planProjection(data);
+ assert.equal(p.summary.reviewRequired,0);
+ assert.equal(p.rows.users.length,1);
+ assert.equal(p.rows.memberships.length,1);
+ assert.equal(p.rows.usernames.length,1);
+ assert.equal(p.rows.legacy_login_indexes[0].source_user_id,"deleted-profile");
+ assert.equal(p.rows.drivers.find(r=>r.id==="legacy-driver").responsible_user_id,null);
+ const route=p.rows.operations.find(r=>r.id==="legacy-route");
+ assert.equal(route.vehicle_id,null);
+ assert.equal(route.historical_vehicle_id,"deleted-vehicle");
+ assert.equal(route.historical_driver_id,"deleted-driver");
+ assert.equal(route.historical_responsible_user_id,"deleted-profile");
+ assert.equal(p.rows.operations.find(r=>r.id==="legacy-cancel").legacy_cancellation,true);
+ assert.equal(p.rows.legacy_monthly_summaries[0].total_cost,125);
+ assert.equal(p.rows.monthly_versions.length,2);
+ assert.equal(p.summary.accounts.loginIndexes,1);
+ assert.equal(p.summary.compatibility.blockedLoginIndexes,1);
+ assert.equal(p.archive.rows.length,data.length);
+});
+test("historical compatibility imports in PostgreSQL and rolls back",{skip:process.env.MM_FROTA_PROJECTION_SQL!=="1"},async()=>{
+ const {checkFixtureInPostgres}=await import("./projection-sql.mjs");
+ const data=[...fixture,...legacyFixtures];
+ assert.equal(checkFixtureInPostgres(data,planProjection(data)),true);
+});
+test("diagnostics contains only aggregate field shapes; not values or identifiers",async()=>{
+ const {diagnoseLegacy}=await import("./legacy-diagnostics.mjs");
+ const d=doc("fuelings/private-reference",{vehicleId:"private-vehicle",date:"2026-12-29T11:12",responsibleUserId:"secret-person"});
+ const diagnostic=diagnoseLegacy([d],[{source_path:d.path,disposition:"review_required"}]);
+ assert.equal(diagnostic.fuelings.fields.date.local_datetime,1);
+ assert.equal(diagnostic.fuelings.refIssues.vehicleId.target_missing,1);
+ assert.doesNotMatch(JSON.stringify(diagnostic),/private-reference|private-vehicle|secret-person/);
 });

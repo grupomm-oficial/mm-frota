@@ -19,7 +19,7 @@ const bundleSchema = z.object({
   vehicles: rows(z.object({ id, plate: id, model: id, store_id: id, current_km: km.nullable(),
     responsibles: rows(z.object({ id, name: nullableText })) })),
   routes: rows(shared.extend({ driver_id: id, driver_name: nullableText, start_km: km, end_km: km.nullable(), distance_km: km.nullable(),
-    start_at: date, end_at: date.nullable(), canceled_at: date.nullable(), status: z.enum(["em_andamento", "finalizada", "cancelada"]) })),
+    start_at: date, end_at: date.nullable(), canceled_at: date.nullable(), legacy_cancellation:z.boolean().default(false), status: z.enum(["em_andamento", "finalizada", "cancelada"]) })),
   fuelings: rows(shared.extend({ liters: amount.positive(), total: amount.positive(), price_per_l: amount.positive(),
     odometer_km: km, date, station_name: nullableText })),
   maintenances: rows(shared.extend({ cost: amount, type: nullableText, odometer_km: km, end_km: km.nullable(),
@@ -54,7 +54,7 @@ export function parseSupabaseReportBundle(payload: unknown, expectedUid: string)
   const routes: ReportRouteRecord[] = b.routes.map(r => {
     if (r.status === "finalizada" && (r.end_km === null || r.distance_km === null || r.end_at === null ||
       r.end_km < r.start_km || Math.abs(r.distance_km - (r.end_km-r.start_km)) > 1e-6)) throw new SupabaseHomologationError("INVALID_DATA");
-    if (r.status === "cancelada" && !r.canceled_at) throw new SupabaseHomologationError("INVALID_DATA");
+    if (r.status === "cancelada" && !r.canceled_at && !r.legacy_cancellation) throw new SupabaseHomologationError("INVALID_DATA");
     return { id:r.id, vehicleId:r.vehicle_id, vehiclePlate:r.vehicle_plate!, vehicleModel:r.vehicle_model!, storeId:r.store_id,
       driverId:r.driver_id, driverName:r.driver_name ?? undefined, responsibleUserId:r.responsible_user_id ?? undefined,
       responsibleUserName:r.responsible_user_name, startKm:r.start_km, endKm:r.end_km, distanceKm:r.distance_km,

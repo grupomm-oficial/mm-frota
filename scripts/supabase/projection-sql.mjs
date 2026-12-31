@@ -6,11 +6,12 @@ const columns={
  stores:["id","name","active"],users:["id","name","email","username","must_change_password"],
  memberships:["user_id","role","active","store_id"],usernames:["username","user_id","email"],
  vehicles:["id","store_id","plate","model","current_km","active"],vehicle_responsibles:["vehicle_id","user_id"],
- drivers:["id","name","store_id","responsible_user_id","active"],
- operations:["kind","id","vehicle_id","driver_id","store_id","responsible_user_id","vehicle_plate","vehicle_model","driver_name","responsible_user_name","status","start_km","end_km","start_at","end_at","canceled_at","cancel_reason"],
+ drivers:["id","name","store_id","responsible_user_id","historical_responsible_user_id","active"],
+ operations:["kind","id","vehicle_id","historical_vehicle_id","driver_id","historical_driver_id","store_id","responsible_user_id","historical_responsible_user_id","legacy_cancellation","vehicle_plate","vehicle_model","driver_name","responsible_user_name","status","start_km","end_km","start_at","end_at","canceled_at","cancel_reason"],
  routes:["id","origem","destino","observacoes"],maintenances:["id","type","workshop_name","notes","cost"],
- fuelings:["id","vehicle_id","store_id","responsible_user_id","vehicle_plate","vehicle_model","responsible_user_name","date","odometer_km","liters","price_per_l","total","station_name"],
+ fuelings:["id","vehicle_id","historical_vehicle_id","store_id","responsible_user_id","historical_responsible_user_id","vehicle_plate","vehicle_model","responsible_user_name","date","odometer_km","liters","price_per_l","total","station_name"],
  monthly_summaries:["month_key","current_revision"],monthly_versions:["month_key","revision","id","reason","actor_id","actor_name","created_at","analytics_json"],
+ legacy_monthly_summaries:["month_key","total_km","total_liters","fuel_cost","maintenance_cost","total_cost","typed_snapshot"],legacy_login_indexes:["username","source_user_id","email","reason"],
  audit_logs:["id","target_collection","target_id","action","actor_id","actor_name","occurred_at","before_data","after_data"],
 };
 function literal(value){

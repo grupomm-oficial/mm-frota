@@ -6,7 +6,7 @@ grant select on mm_frota_ops.stores to mm_frota_writer;
 create policy writer_read on mm_frota_ops.stores for select to mm_frota_writer using(true);
 grant insert on mm_frota_ops.vehicles,mm_frota_ops.drivers,mm_frota_ops.vehicle_responsibles to mm_frota_writer;
 grant update(plate,model,store_id,active,revision) on mm_frota_ops.vehicles to mm_frota_writer;
-grant update(name,store_id,active,responsible_user_id,revision) on mm_frota_ops.drivers to mm_frota_writer;
+grant update(name,store_id,active,responsible_user_id,historical_responsible_user_id,revision) on mm_frota_ops.drivers to mm_frota_writer;
 grant delete on mm_frota_ops.vehicle_responsibles to mm_frota_writer;
 create policy writer_insert on mm_frota_ops.vehicles for insert to mm_frota_writer with check(true);
 create policy writer_insert on mm_frota_ops.drivers for insert to mm_frota_writer with check(true);
@@ -109,7 +109,7 @@ begin
       perform mm_frota_write.require(d.id is not null and d.revision=expected,'Driver changed; reload','40001');
       perform mm_frota_write.require(not exists(select 1 from mm_frota_ops.operations o where o.driver_id=d.id and o.status='em_andamento'),'Driver reserved','23505');
       before_data:=to_jsonb(d);
-      update mm_frota_ops.drivers set name=new_name,store_id=store_key,active=new_active,responsible_user_id=responsible_id,revision=revision+1 where id=target_id returning * into d;
+      update mm_frota_ops.drivers set name=new_name,store_id=store_key,active=new_active,responsible_user_id=responsible_id,historical_responsible_user_id=case when responsible_id is not null then null else historical_responsible_user_id end,revision=revision+1 where id=target_id returning * into d;
     else
       insert into mm_frota_ops.drivers(id,name,store_id,active,responsible_user_id) values(target_id,new_name,store_key,new_active,responsible_id) returning * into d;
     end if;

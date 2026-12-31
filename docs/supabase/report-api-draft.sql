@@ -25,15 +25,15 @@ begin
                   where r.vehicle_id=v.id),'[]'::jsonb) as responsibles
       from mm_frota_ops.vehicles v order by v.id limit 20001) v),'[]'::jsonb),
     'routes', coalesce((select jsonb_agg(to_jsonb(r) order by r.id) from (
-      select o.id,o.vehicle_id,o.vehicle_plate,o.vehicle_model,o.store_id,o.driver_id,o.driver_name,
-        o.responsible_user_id,o.responsible_user_name,o.start_km,o.end_km,o.distance_km,o.start_at,o.end_at,o.canceled_at,o.status
+      select o.id,coalesce(o.vehicle_id,o.historical_vehicle_id) as vehicle_id,o.vehicle_plate,o.vehicle_model,o.store_id,coalesce(o.driver_id,o.historical_driver_id) as driver_id,o.driver_name,
+        coalesce(o.responsible_user_id,o.historical_responsible_user_id) as responsible_user_id,o.responsible_user_name,o.start_km,o.end_km,o.distance_km,o.start_at,o.end_at,o.canceled_at,o.status,o.legacy_cancellation
       from mm_frota_ops.operations o where o.kind='route' order by o.id limit 20001) r),'[]'::jsonb),
     'fuelings', coalesce((select jsonb_agg(to_jsonb(f) order by f.id) from (
-      select f.id,f.vehicle_id,f.vehicle_plate,f.vehicle_model,f.store_id,f.liters,f.total,f.price_per_l,
-        f.odometer_km,f.date,f.station_name,f.responsible_user_id,f.responsible_user_name
+      select f.id,coalesce(f.vehicle_id,f.historical_vehicle_id) as vehicle_id,f.vehicle_plate,f.vehicle_model,f.store_id,f.liters,f.total,f.price_per_l,
+        f.odometer_km,f.date,f.station_name,coalesce(f.responsible_user_id,f.historical_responsible_user_id) as responsible_user_id,f.responsible_user_name
       from mm_frota_ops.fuelings f order by f.id limit 20001) f),'[]'::jsonb),
     'maintenances', coalesce((select jsonb_agg(to_jsonb(m) order by m.id) from (
-      select o.id,o.vehicle_id,o.vehicle_plate,o.vehicle_model,o.store_id,o.responsible_user_id,o.responsible_user_name,
+      select o.id,coalesce(o.vehicle_id,o.historical_vehicle_id) as vehicle_id,o.vehicle_plate,o.vehicle_model,o.store_id,coalesce(o.responsible_user_id,o.historical_responsible_user_id) as responsible_user_id,o.responsible_user_name,
         o.start_km as odometer_km,o.end_km,o.start_at as date,o.end_at as end_date,o.status, m.cost,m.type
       from mm_frota_ops.operations o left join mm_frota_ops.maintenances m on m.id=o.id
       where o.kind='maintenance' order by o.id limit 20001) m),'[]'::jsonb)

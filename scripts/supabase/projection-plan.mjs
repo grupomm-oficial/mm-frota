@@ -3,7 +3,7 @@ import { buildArchive, verifyArchive } from "./migration-contract.mjs";
 // Pure, offline projection preflight. It never changes the source, invents
 // missing historical facts, or exposes identifiers in the public summary.
 const roots = new Set(["users","usernames","stores","vehicles","drivers","routes","fuelings","maintenances","monthlySummaries","auditLogs"]);
-const tables = ["stores","users","memberships","usernames","vehicles","vehicle_responsibles","drivers","operations","routes","maintenances","fuelings","monthly_summaries","monthly_versions","audit_logs"];
+const tables = ["stores","users","memberships","usernames","vehicles","vehicle_responsibles","drivers","operations","routes","maintenances","fuelings","monthly_summaries","monthly_versions","legacy_monthly_summaries","legacy_login_indexes","audit_logs"];
 const month = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 function need(value, code) { if (!value) throw new Error(code); }
 function plain(value) {
@@ -29,7 +29,24 @@ const text=(x,required=false)=>{if(x==null&&!required)return null;need(typeof x=
 const numeric=(x,min=0,max=1e9,required=true)=>{if(x==null&&!required)return null;need(typeof x==="number"&&Number.isFinite(x)&&x>=min&&x<=max,"INVALID_NUMERIC");return x;};
 const positive=(x,max)=>{need(typeof x==="number"&&x>0,"INVALID_NUMERIC");return numeric(x,0,max);};
 const boolean=(x)=>{need(typeof x==="boolean","INVALID_ACTIVE");return x;};
-const date=(x,required=true)=>{if(x==null&&!required)return null;need(typeof x==="string"&&/^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))?$/.test(x)&&Number.isFinite(Date.parse(x)),"INVALID_DATE");return x.length===10?x+"T00:00:00-03:00":x;};
+export function normalizeHistoricalDate(x,required=true) {
+  if(x==null&&!required)return null;
+  need(typeof x==="string","INVALID_DATE");
+  const m=/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?)?$/.exec(x);
+  need(m,"INVALID_DATE");
+  const [,year,mon,day,hour,minute,second,fraction,zone]=m;
+  const y=Number(year),mo=Number(mon),d=Number(day),h=Number(hour??0),mi=Number(minute??0),sec=Number(second??0);
+  const calendar=new Date(Date.UTC(y,mo-1,d));
+  need(y>=1900&&calendar.getUTCFullYear()===y&&calendar.getUTCMonth()===mo-1&&calendar.getUTCDate()===d&&h<24&&mi<60&&sec<60,"INVALID_DATE");
+  // datetime-local was written directly by the former form. Business dates
+  // in this system from 2020 onward use the Sao Paulo/Brasilia offset -03.
+  // Older offset-free timestamps are deliberately not guessed.
+  need(zone||y>=2020,"AMBIGUOUS_HISTORICAL_TIMEZONE");
+  const result=year+"-"+mon+"-"+day+"T"+(hour??"00")+":"+(minute??"00")+":"+(second??"00")+(fraction??"")+(zone??"-03:00");
+  need(Number.isFinite(Date.parse(result)),"INVALID_DATE");
+  return result;
+}
+const date=normalizeHistoricalDate;
 const reference=(set,x,required=false)=>{const key=text(x,required);need(key===null||set.has(key),"MISSING_REFERENCE");return key;};
 
 export function planProjection(documents, auth=null) {
@@ -38,7 +55,8 @@ export function planProjection(documents, auth=null) {
   // not a substitute for actual PostgreSQL readback.
   verifyArchive(documents,JSON.parse(JSON.stringify(archive.rows)));
   const rows=Object.fromEntries(tables.map(t=>[t,[]]));
-  const dispositions=new Map(), reasons={}, rootCounts={};
+  const dispositions=new Map(), reasons={}, reviewReasons={}, rootCounts={};
+  const compatibility={historicalReferences:0,blockedLoginIndexes:0,unversionedClosings:0,localDates:0,legacyCanceledRoutes:0};
   const legacyDefaults={active:0,derivedStores:0,passwordChangeFlag:0}, sourceRows=new Map(archive.rows.map(r=>[r.source_path,r]));
   const rootsByName=Object.fromEntries([...roots].map(r=>[r,archive.rows.filter(x=>x.root_collection===r&&x.parent_document_path===null)]));
   const users=new Set(),stores=new Set(),vehicles=new Set(),drivers=new Set();
@@ -49,13 +67,28 @@ export function planProjection(documents, auth=null) {
     const group=roots.has(r.root_collection)?r.root_collection:"other";
     rootCounts[group]??={projected:0,review_required:0,archive_only:0};
     rootCounts[group][disposition]++;
-    if(reason)reasons[reason]=(reasons[reason]??0)+1;
+    if(reason){reasons[reason]=(reasons[reason]??0)+1;if(disposition==="review_required")reviewReasons[reason]=(reviewReasons[reason]??0)+1;}
   };
   // Decode only named fields. Unknown/complex metadata stays byte-for-byte in the archive.
   const f=(r,k)=>{const pair=r.typed_fields.v.find(([key])=>key===k);return pair?plain(pair[1]):undefined;};
   const active=(r)=>{const v=f(r,"active");if(v===undefined){legacyDefaults.active++;return true;}return boolean(v);};
-  const checks=(r,fn)=>{try{fn();}catch(e){mark(r,"review_required",null,null,/^[A-Z_]+$/.test(e.message)?e.message:"INVALID_PROJECTION");}};
-  const add=(r,table,row)=>{rows[table].push(row);mark(r,"projected",table,r.document_id);};
+  const checks=(r,fn)=>{const prior={...compatibility};try{fn();}catch(e){Object.assign(compatibility,prior);mark(r,"review_required",null,null,/^[A-Z_]+$/.test(e.message)?e.message:"INVALID_PROJECTION");}};
+  const add=(r,table,row,reason=null)=>{rows[table].push(row);mark(r,"projected",table,r.document_id,reason);};
+  // Preserve an exact historical identifier separately from live FKs.
+  // This never creates a profile, driver, vehicle or permission.
+  const historicalRef=(set,value,required=false,allow=true)=>{
+    const key=text(value,required);
+    if(!required&&typeof key==="string"&&!key.trim())return [null,null];
+    if(key===null||set.has(key))return [key,null];
+    need(allow,"MISSING_REFERENCE");
+    compatibility.historicalReferences++;
+    return [null,key];
+  };
+  const historicalDate=(value,required=true)=>{
+    const result=date(value,required);
+    if(typeof value==="string"&&result&&!/(Z|[+-]\d{2}:\d{2})$/.test(value))compatibility.localDates++;
+    return result;
+  };
   for(const r of rootsByName.stores)checks(r,()=>{const name=text(f(r,"name"),true);const enabled=active(r);add(r,"stores",{id:r.document_id,name,active:enabled});stores.add(r.document_id);});
   // Existing MM Frota stores are textual identifiers in profiles/records;
   // infer exact identifiers, not aliases or a current store for old records.
@@ -78,7 +111,11 @@ export function planProjection(documents, auth=null) {
     add(r,"users",{id:r.document_id,name,email,username,must_change_password:flag===true});users.add(r.document_id);
   });
   for(const r of rootsByName.usernames)checks(r,()=>{
-    const user_id=reference(users,f(r,"userId"),true),email=text(f(r,"email"),true);
+    const user_id=text(f(r,"userId"),true),email=text(f(r,"email"),true);
+    if(!users.has(user_id)){
+      // An orphaned index cannot authenticate or confer permissions.
+      add(r,"legacy_login_indexes",{username:r.document_id,source_user_id:user_id,email,reason:"PROFILE_NOT_FOUND"},"BLOCKED_LEGACY_LOGIN");compatibility.blockedLoginIndexes++;return;
+    }
     const profile=rows.users.find(u=>u.id===user_id);
     need(profile.username===r.document_id&&profile.email===email,"LOGIN_INDEX_MISMATCH");
     add(r,"usernames",{username:r.document_id,user_id,email});
@@ -94,34 +131,54 @@ export function planProjection(documents, auth=null) {
     add(r,"vehicles",{id,store_id,plate,model,current_km,active:enabled});vehicles.add(id);
   });
   for(const r of rootsByName.drivers)checks(r,()=>{
-    const id=r.document_id,name=text(f(r,"name"),true),store_id=reference(stores,f(r,"storeId")),responsible_user_id=reference(users,f(r,"responsibleUserId")),enabled=active(r);
-    add(r,"drivers",{id,name,store_id,responsible_user_id,active:enabled});drivers.add(id);
+    const id=r.document_id,name=text(f(r,"name"),true),store_id=reference(stores,f(r,"storeId")),enabled=active(r);
+    const [responsible_user_id,historical_responsible_user_id]=historicalRef(users,f(r,"responsibleUserId"));
+    add(r,"drivers",{id,name,store_id,responsible_user_id,historical_responsible_user_id,active:enabled},historical_responsible_user_id?"HISTORICAL_REFERENCE":null);drivers.add(id);
   });
   for(const collection of ["routes","maintenances"])for(const r of rootsByName[collection])checks(r,()=>{
     const kind=collection==="routes"?"route":"maintenance",id=r.document_id,route=kind==="route";
-    const vehicle_id=reference(vehicles,f(r,"vehicleId"),true),store_id=reference(stores,f(r,"storeId"),true),driver_id=route?reference(drivers,f(r,"driverId"),true):null;
-    const responsible_user_id=reference(users,f(r,"responsibleUserId")),status=f(r,"status"),start_km=numeric(f(r,route?"startKm":"odometerKm")),start_at=date(f(r,route?"startAt":"date"));
+    const status=f(r,"status");
     need((route?["em_andamento","finalizada","cancelada"]:["em_andamento","concluida"]).includes(status),"INVALID_STATUS");
-    const end_km=numeric(f(r,"endKm"),start_km,1e9,false),end_at=date(f(r,route?"endAt":"endDate"),false),canceled_at=route?date(f(r,"canceledAt"),false):null,cancel_reason=route?text(f(r,"cancelReason")):null;
+    const closed=status!=="em_andamento";
+    const [vehicle_id,historical_vehicle_id]=historicalRef(vehicles,f(r,"vehicleId"),true,closed);
+    const [driver_id,historical_driver_id]=route?historicalRef(drivers,f(r,"driverId"),true,closed):[null,null];
+    const [responsible_user_id,historical_responsible_user_id]=historicalRef(users,f(r,"responsibleUserId"),false,closed);
+    const store_id=reference(stores,f(r,"storeId"),true),start_km=numeric(f(r,route?"startKm":"odometerKm")),start_at=historicalDate(f(r,route?"startAt":"date"));
+    const end_km=numeric(f(r,"endKm"),start_km,1e9,false),end_at=historicalDate(f(r,route?"endAt":"endDate"),false),canceled_at=route?historicalDate(f(r,"canceledAt"),false):null,cancel_reason=route?text(f(r,"cancelReason")):null;
+    const legacy_cancellation=status==="cancelada"&&(canceled_at===null||!cancel_reason?.trim());
     if(status==="em_andamento")need(end_km===null&&end_at===null&&canceled_at===null&&cancel_reason===null,"OPEN_OPERATION_FIELDS");
-    else if(status==="cancelada")need(end_km===null&&end_at===null&&canceled_at!==null&&Date.parse(canceled_at)>=Date.parse(start_at)&&cancel_reason?.trim(),"INVALID_CANCELLATION");
+    else if(status==="cancelada")need(end_km===null&&end_at===null&&(canceled_at===null||Date.parse(canceled_at)>=Date.parse(start_at)),"INVALID_CANCELLATION");
     else need(end_km!==null&&end_at!==null&&Date.parse(end_at)>=Date.parse(start_at)&&canceled_at===null&&cancel_reason===null,"INVALID_CLOSING");
     if(route&&status==="finalizada"){
       const km=f(r,"distanceKm");need(typeof km==="number"&&Math.abs(km-(end_km-start_km))<1e-6,"DISTANCE_MISMATCH");
     }
-    const base={kind,id,vehicle_id,driver_id,store_id,responsible_user_id,vehicle_plate:text(f(r,"vehiclePlate"),true),vehicle_model:text(f(r,"vehicleModel"),true),driver_name:route?text(f(r,"driverName"),true):null,responsible_user_name:text(f(r,"responsibleUserName")),status,start_km,end_km,start_at,end_at,canceled_at,cancel_reason};
+    const base={kind,id,vehicle_id,historical_vehicle_id,driver_id,historical_driver_id,store_id,responsible_user_id,historical_responsible_user_id,legacy_cancellation,vehicle_plate:text(f(r,"vehiclePlate"),true),vehicle_model:text(f(r,"vehicleModel"),true),driver_name:route?text(f(r,"driverName"),true):null,responsible_user_name:text(f(r,"responsibleUserName")),status,start_km,end_km,start_at,end_at,canceled_at,cancel_reason};
     const detail=route?{id,origem:text(f(r,"origem")),destino:text(f(r,"destino")),observacoes:text(f(r,"observacoes"))}:{id,type:text(f(r,"type")),workshop_name:text(f(r,"workshopName")),notes:text(f(r,"notes")),cost:numeric(f(r,"cost"),0,1e12)};
     if(status==="em_andamento"){
       need(!openVehicles.has(vehicle_id)&&(!driver_id||!openDrivers.has(driver_id)),"OPEN_OPERATION_CONFLICT");
       openVehicles.add(vehicle_id);if(driver_id)openDrivers.add(driver_id);
     }
-    rows.operations.push(base);add(r,collection,detail);
+    if(legacy_cancellation)compatibility.legacyCanceledRoutes++;
+    rows.operations.push(base);add(r,collection,detail,legacy_cancellation?"LEGACY_CANCELLATION":historical_vehicle_id||historical_driver_id||historical_responsible_user_id?"HISTORICAL_REFERENCE":null);
   });
   for(const r of rootsByName.fuelings)checks(r,()=>{
-    add(r,"fuelings",{id:r.document_id,vehicle_id:reference(vehicles,f(r,"vehicleId"),true),store_id:reference(stores,f(r,"storeId"),true),responsible_user_id:reference(users,f(r,"responsibleUserId")),vehicle_plate:text(f(r,"vehiclePlate"),true),vehicle_model:text(f(r,"vehicleModel"),true),responsible_user_name:text(f(r,"responsibleUserName")),date:date(f(r,"date")),odometer_km:numeric(f(r,"odometerKm")),liters:positive(f(r,"liters"),1e6),price_per_l:positive(f(r,"pricePerL"),1e6),total:positive(f(r,"total"),1e12),station_name:text(f(r,"stationName"))});
+    const [vehicle_id,historical_vehicle_id]=historicalRef(vehicles,f(r,"vehicleId"),true);
+    const [responsible_user_id,historical_responsible_user_id]=historicalRef(users,f(r,"responsibleUserId"));
+    add(r,"fuelings",{id:r.document_id,vehicle_id,historical_vehicle_id,store_id:reference(stores,f(r,"storeId"),true),responsible_user_id,historical_responsible_user_id,vehicle_plate:text(f(r,"vehiclePlate"),true),vehicle_model:text(f(r,"vehicleModel"),true),responsible_user_name:text(f(r,"responsibleUserName")),date:historicalDate(f(r,"date")),odometer_km:numeric(f(r,"odometerKm")),liters:positive(f(r,"liters"),1e6),price_per_l:positive(f(r,"pricePerLiter")??f(r,"pricePerL"),1e6),total:positive(f(r,"totalCost")??f(r,"total"),1e12),station_name:text(f(r,"stationName"))},historical_vehicle_id||historical_responsible_user_id?"HISTORICAL_REFERENCE":null);
   });
   for(const r of rootsByName.monthlySummaries)checks(r,()=>{
-    const month_key=r.document_id,revision=f(r,"revision"),versionId=text(f(r,"versionId"),true);
+    const month_key=r.document_id,revision=f(r,"revision"),versionId=f(r,"versionId");
+    if((revision===undefined||revision===0)&&versionId==null){
+      need(month.test(month_key)&&(f(r,"monthKey")===undefined||f(r,"monthKey")===month_key),"INVALID_MONTHLY_SUMMARY");
+      const total_km=numeric(f(r,"totalKmRodado"),0,1e12,false),total_liters=numeric(f(r,"totalLitros"),0,1e12,false);
+      const fuel_cost=numeric(f(r,"totalCombustivel"),0,1e12,false),maintenance_cost=numeric(f(r,"totalManutencao"),0,1e12,false),total_cost=numeric(f(r,"totalCusto"),0,1e12,false);
+      need([total_km,total_liters,fuel_cost,maintenance_cost,total_cost].some(x=>x!==null),"EMPTY_LEGACY_CLOSING");
+      const hasVersions=archive.rows.some(x=>x.parent_document_path===r.source_path&&x.source_path.split("/")[2]==="versions");
+      need(!hasVersions,"MONTHLY_HISTORY_MISMATCH");
+      add(r,"legacy_monthly_summaries",{month_key,total_km,total_liters,fuel_cost,maintenance_cost,total_cost,typed_snapshot:r.typed_fields},"UNVERSIONED_LEGACY_CLOSING");
+      compatibility.unversionedClosings++;return;
+    }
+    text(versionId,true);
     need(month.test(month_key)&&Number.isInteger(revision)&&revision>0&&revision<=2147483647&&f(r,"monthKey")===month_key,"INVALID_MONTHLY_SUMMARY");
     const versions=archive.rows.filter(x=>x.parent_document_path===r.source_path&&x.source_path.split("/").length===4&&x.source_path.split("/")[2]==="versions");
     const converted=versions.map(v=>{
@@ -148,5 +205,5 @@ export function planProjection(documents, auth=null) {
   const authIds=auth===null?null:new Set(auth.map(a=>a.uid));
   const missingLoginIndex=rows.users.filter(u=>u.username&&!rows.usernames.some(i=>i.user_id===u.id&&i.username===u.username)).length;
   const accounts={sourceProfiles:rootsByName.users.length,projectedProfiles:rows.users.length,loginIndexes:rows.usernames.length,missingLoginIndex,passwordChangeRequired,passwordFlagInvalid,authExportPresent:authIds!==null,profilesMissingAuth:authIds===null?null:rows.users.filter(u=>!authIds.has(u.id)).length,authWithoutProfile:authIds===null?null:[...authIds].filter(id=>!users.has(id)).length};
-  return {archive,rows,dispositions:[...dispositions.values()],summary:{archiveDocuments:archive.manifest.total,archiveRoundtripVerified:true,rootCounts,reasons,tableCounts:Object.fromEntries(tables.map(t=>[t,rows[t].length])),legacyDefaults,accounts,reviewRequired:[...dispositions.values()].filter(d=>d.disposition==="review_required").length,archiveOnly:[...dispositions.values()].filter(d=>d.disposition==="archive_only").length}};
+  return {archive,rows,dispositions:[...dispositions.values()],summary:{archiveDocuments:archive.manifest.total,archiveRoundtripVerified:true,rootCounts,reasons,reviewReasons,tableCounts:Object.fromEntries(tables.map(t=>[t,rows[t].length])),legacyDefaults,compatibility,accounts,reviewRequired:[...dispositions.values()].filter(d=>d.disposition==="review_required").length,archiveOnly:[...dispositions.values()].filter(d=>d.disposition==="archive_only").length}};
 }

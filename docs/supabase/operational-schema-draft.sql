@@ -31,13 +31,14 @@ create table vehicle_responsibles (
 );
 create table drivers (
   id text primary key, name text not null, store_id text references stores(id) on delete restrict,
-  active boolean not null, responsible_user_id text references users(id) on delete restrict
+  active boolean not null, responsible_user_id text references users(id) on delete restrict,
+  historical_responsible_user_id text check (historical_responsible_user_id is null or (responsible_user_id is null and length(historical_responsible_user_id)>0))
 );
 
 -- One shared reservation space: route and maintenance IDs can coincide.
 create table operations (
   kind text not null check (kind in ('route','maintenance')), id text not null,
-  vehicle_id text not null references vehicles(id) on delete restrict,
+  vehicle_id text references vehicles(id) on delete restrict,
   driver_id text references drivers(id) on delete restrict,
   store_id text not null references stores(id) on delete restrict,
   responsible_user_id text references users(id) on delete restrict,
@@ -45,13 +46,19 @@ create table operations (
   status text not null, start_km numeric not null check (start_km between 0 and 1000000000),
   end_km numeric check (end_km between start_km and 1000000000),
   start_at timestamptz not null, end_at timestamptz, canceled_at timestamptz, cancel_reason text,
+  historical_vehicle_id text, historical_driver_id text, historical_responsible_user_id text,
+  legacy_cancellation boolean not null default false,
   distance_km numeric generated always as (case when kind='route' and status='finalizada' then end_km-start_km end) stored,
   primary key(kind,id),
-  check ((kind='route' and driver_id is not null and status in ('em_andamento','finalizada','cancelada'))
-      or (kind='maintenance' and driver_id is null and status in ('em_andamento','concluida'))),
+  check ((kind='route' and num_nonnulls(driver_id,historical_driver_id)=1 and status in ('em_andamento','finalizada','cancelada'))
+      or (kind='maintenance' and driver_id is null and historical_driver_id is null and status in ('em_andamento','concluida'))),
+  check (num_nonnulls(vehicle_id,historical_vehicle_id)=1),
+  check (num_nonnulls(responsible_user_id,historical_responsible_user_id)<=1),
+  check (status<>'em_andamento' or (historical_vehicle_id is null and historical_driver_id is null and historical_responsible_user_id is null)),
+  check (not legacy_cancellation or (kind='route' and status='cancelada' and (canceled_at is null or coalesce(length(btrim(cancel_reason)),0)=0))),
   check ((status='em_andamento' and end_km is null and end_at is null and canceled_at is null and cancel_reason is null)
       or (status in ('finalizada','concluida') and end_km is not null and end_at is not null and end_at>=start_at and canceled_at is null and cancel_reason is null)
-      or (status='cancelada' and end_km is null and end_at is null and canceled_at is not null and canceled_at>=start_at and coalesce(length(btrim(cancel_reason)),0)>0))
+      or (status='cancelada' and end_km is null and end_at is null and (canceled_at is null or canceled_at>=start_at) and (legacy_cancellation or (canceled_at is not null and coalesce(length(btrim(cancel_reason)),0)>0))))
 );
 create unique index one_open_vehicle on operations(vehicle_id) where status='em_andamento';
 create unique index one_open_driver on operations(driver_id) where status='em_andamento' and driver_id is not null;
@@ -66,14 +73,17 @@ create table maintenances (
   foreign key(kind,id) references operations(kind,id) on delete restrict
 );
 create table fuelings (
-  id text primary key, vehicle_id text not null references vehicles(id) on delete restrict,
+  id text primary key, vehicle_id text references vehicles(id) on delete restrict,
   store_id text not null references stores(id) on delete restrict,
   responsible_user_id text references users(id) on delete restrict,
   vehicle_plate text, vehicle_model text, responsible_user_name text,
   date timestamptz not null, odometer_km numeric not null check (odometer_km between 0 and 1000000000),
   liters numeric not null check (liters>0 and liters<=1000000),
   price_per_l numeric not null check (price_per_l>0 and price_per_l<=1000000),
-  total numeric not null check (total>0 and total<=1000000000000), station_name text
+  total numeric not null check (total>0 and total<=1000000000000), station_name text,
+  historical_vehicle_id text, historical_responsible_user_id text,
+  check (num_nonnulls(vehicle_id,historical_vehicle_id)=1),
+  check (num_nonnulls(responsible_user_id,historical_responsible_user_id)<=1)
 );
 create table monthly_summaries (
   month_key text primary key check (month_key ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
@@ -89,6 +99,16 @@ create table monthly_versions (
 );
 alter table monthly_summaries add constraint current_version_exists foreign key(month_key,current_revision)
   references monthly_versions(month_key,revision) deferrable initially deferred;
+-- Historical summaries predate the versioned format; no invented version.
+create table legacy_monthly_summaries (
+  month_key text primary key check (month_key ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+  total_km numeric, total_liters numeric, fuel_cost numeric, maintenance_cost numeric, total_cost numeric,
+  typed_snapshot jsonb not null check (typed_snapshot->>'t'='map')
+);
+-- Orphaned login indexes are quarantined; no client grants, no authority.
+create table legacy_login_indexes (
+  username text primary key, source_user_id text not null, email text not null, reason text not null
+);
 create table audit_logs (
   id text primary key, target_collection text not null, target_id text not null, action text not null,
   actor_id text references users(id) on delete restrict, actor_name text,
@@ -118,6 +138,8 @@ create function prevent_history_rewrite() returns trigger language plpgsql set s
 begin raise exception 'history is append-only' using errcode='23000'; end;
 $$;
 create trigger monthly_versions_immutable before update or delete on monthly_versions for each row execute function prevent_history_rewrite();
+create trigger legacy_monthly_summaries_immutable before update or delete on legacy_monthly_summaries for each row execute function prevent_history_rewrite();
+create trigger legacy_login_indexes_immutable before update or delete on legacy_login_indexes for each row execute function prevent_history_rewrite();
 create trigger audit_logs_immutable before update or delete on audit_logs for each row execute function prevent_history_rewrite();
 
 -- Explicitly disable all direct client mutations, including administrators.
@@ -128,7 +150,7 @@ do $$ declare t record; begin
   end loop;
 end $$;
 revoke all on all tables in schema mm_frota_ops from public, anon, authenticated, service_role;
-grant select on identity_config,stores,users,memberships,vehicles,vehicle_responsibles,drivers,operations,routes,maintenances,fuelings,monthly_summaries,monthly_versions,audit_logs to authenticated;
+grant select on identity_config,stores,users,memberships,vehicles,vehicle_responsibles,drivers,operations,routes,maintenances,fuelings,monthly_summaries,monthly_versions,legacy_monthly_summaries,audit_logs to authenticated;
 create policy issuer_read on identity_config for select to authenticated using (true);
 -- Empty identity_config denies everyone until a trusted issuer is explicitly configured.
 create function actor_id() returns text language sql stable security invoker set search_path='' as $$
@@ -157,6 +179,7 @@ create policy routes_read on routes for select to authenticated using (exists(se
 create policy maintenances_read on maintenances for select to authenticated using (exists(select 1 from operations o where o.kind='maintenance' and o.id=maintenances.id));
 create policy fuelings_read on fuelings for select to authenticated using (can_access_vehicle(vehicle_id) or (active_actor() and responsible_user_id=actor_id()));
 create policy summaries_read on monthly_summaries for select to authenticated using (is_admin());
+create policy legacy_summaries_read on legacy_monthly_summaries for select to authenticated using (is_admin());
 create policy versions_read on monthly_versions for select to authenticated using (is_admin());
 create policy audit_read on audit_logs for select to authenticated using (is_admin());
 revoke all on all functions in schema mm_frota_ops from public, anon, authenticated, service_role;

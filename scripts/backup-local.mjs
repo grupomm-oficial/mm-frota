@@ -329,7 +329,6 @@ async function main() {
   if (args.includes("--supabase-preflight")) {
     // This code path performs no Firebase or PostgreSQL network requests.
     // Output contains aggregates only; never emit paths, login names or raw rows.
-    const { planProjection } = await import("./supabase/projection-plan.mjs");
     const resultPath=resolve(root,".mm-frota-supabase-preflight.json");
     await writeFile(resultPath,JSON.stringify({status:"AWAITING_PASSWORD"}),"utf8");
     try {
@@ -340,8 +339,11 @@ async function main() {
       const data=unseal(file,await readPassword());
       verify(data);
       if(data.project!=="grupomm-frota-69a09"||data.database!=="(default)")throw Error("WRONG_BACKUP_PROJECT");
-      const {summary}=planProjection(data.documents,data.auth);
-      const report={status:"PREFLIGHT_COMPLETED",backupCompletedAt:typeof data.completedAt==="string"?data.completedAt:null,recoveryConfirmed,sourceFileSha256:hash,summary,realDatabaseImportPerformed:false,realAuthTestPerformed:false,productionModified:false};
+      const {planProjection}=await import("./supabase/projection-plan.mjs");
+      const {summary,dispositions}=planProjection(data.documents,data.auth);
+      const {diagnoseLegacy}=await import("./supabase/legacy-diagnostics.mjs");
+      const diagnostics=diagnoseLegacy(data.documents,dispositions);
+      const report={status:"PREFLIGHT_COMPLETED",projectionVersion:"legacy-2",backupCompletedAt:typeof data.completedAt==="string"?data.completedAt:null,recoveryConfirmed,sourceFileSha256:hash,summary,diagnostics,realDatabaseImportPerformed:false,realAuthTestPerformed:false,productionModified:false};
       await writeFile(resultPath,JSON.stringify(report,null,2),"utf8");
       console.log("CONFERENCIA LOCAL CONCLUIDA:",JSON.stringify(summary,null,2));
       console.log("Nenhum dado enviado ou alterado. Os numeros de revisao nao autorizam a publicacao.");

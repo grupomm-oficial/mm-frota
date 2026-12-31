@@ -105,3 +105,26 @@ Nao exportar senhas, nao redefinir contas nem alterar claims nesta fase.
 Como a equipe pode continuar lancando dados, este ensaio nao comprova que o
 backup ainda representa a base atual; nova copia e reconciliacao imediatamente
 antes da troca continuam obrigatorias.
+
+### Compatibilidade de registros legados (segunda rodada)
+
+O projetor aceita datas datetime-local dos formularios antigos (ano >= 2020,
+horario de Brasilia, -03:00) sem alterar a representacao original no arquivo.
+Datas invalidas e fusos historicos ambiguos continuam em revisao. Referencias
+historicas a veiculos, motoristas ou responsaveis ausentes sao conservadas em
+colunas separadas, sem criar cadastros ficticios ou vinculos de autorizacao;
+uma operacao aberta nao pode usar essas colunas. O cancelamento antigo sem
+data/motivo e marcado explicitamente, sem inventar valores. Novos cancelamentos
+continuam obrigados a fornecer os dois campos. O indice de login orfao fica
+em uma tabela privada bloqueada, sem acesso por clientes. Fechamentos anteriores
+ao sistema de versoes ficam em uma tabela imutavel, com os totais originais e
+snapshot tipado, sem recalcular ou inventar uma revisao. A leitura de resumo
+legado e restrita a administradores; a tela de consulta dos fechamentos
+legados e a validacao de contas reais ainda precisam ser concluidas.
+
+O relatorio local inclui os motivos de revisao ainda pendentes, classificacoes
+de compatibilidade, formatos e existencia de referencias por contagem, sem
+nomes, caminhos ou IDs reais. A CI testa amostras ficticias das formas antigas
+e suas restricoes. Reexecute SIMULAR-MIGRACAO-SUPABASE.cmd com a copia privada
+para comparar a versao legacy-2 ao resultado anterior. Nenhuma mudanca e
+aplicada aos documentos originais e nenhuma liberacao e autorizada.
