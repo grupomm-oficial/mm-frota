@@ -71,7 +71,7 @@ export function parseSupabaseReportBundle(payload: unknown, expectedUid: string)
   return { profile:b.profile, vehicles, routes, refuels, maintenances };
 }
 
-export async function callFixtureRpc(options: FixtureOptions, rpc: "read_report_bundle" | "execute_fleet_command" | "prepare_month_closing" | "read_closing_versions", body?: object) {
+export async function callFixtureRpc(options: FixtureOptions, rpc: "read_report_bundle" | "execute_fleet_command" | "prepare_month_closing" | "read_closing_versions" | "read_ui_bundle" | "execute_catalog_command", body?: object) {
   if (!options.enabled || process.env.NODE_ENV === "production") throw new SupabaseHomologationError("DISABLED");
   let base: URL;
   try { base = new URL(options.apiUrl); } catch { throw new SupabaseHomologationError("DISABLED"); }

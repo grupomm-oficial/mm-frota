@@ -54,3 +54,18 @@ O SQL em `archive-schema-draft.sql` não é uma migração final do Supabase; ro
 
 Referências: [Firebase Auth com Supabase](https://supabase.com/docs/guides/auth/third-party/firebase-auth), [Row Level Security](https://supabase.com/docs/guides/database/postgres/row-level-security), [Migração do Firestore](https://supabase.com/kb/guides/migrate-from-firestore-data).
 
+
+### Previa isolada da interface e cadastros
+
+A rota local /preview/supabase reutiliza os componentes e a identidade visual do MM Frota. Ela conecta painel, rotas, abastecimentos, manutencoes, veiculos, motoristas e relatorios/fechamentos ao gateway PostgREST ficticio (127.0.0.1:3099), com perfil administrador ou colaborador. O diretorio de usuarios e somente leitura e nao inclui logins nem senhas. Nenhuma pagina oficial troca de banco. O SQL catalog-api-draft.sql protege cadastro, edicao e inativacao com revisoes, reserva de veiculo/motorista, RLS, auditoria e recibos; nao permite apagar historicos. A CI cria a base descartavel, aplica o SQL e testa as chamadas HTTP com tokens sinteticos.
+
+Para abrir a previa, primeiro inicie localmente uma copia descartavel dos servicos e fixtures definidos em .github/workflows/supabase-homologacao.yml (PostgreSQL 17 e PostgREST v16.8, porta local 3099; nenhum projeto remoto). Em um terminal PowerShell separado, execute:
+
+```powershell
+$env:MM_FROTA_SUPABASE_PREVIEW="1"
+$env:NEXT_PUBLIC_MM_FROTA_EMULATOR="1"
+$env:MM_FROTA_FIXTURE_JWT_SECRET="fixture-only-ci-secret-never-use-in-production-2026"
+npm run dev -- --hostname 127.0.0.1 --port 3017
+```
+
+Abra http://127.0.0.1:3017/preview/supabase. A rota fica desativada em build de producao. A previa usa somente dados inventados, tokens de curta duracao e nao tem fallback para Firebase real. O modo colaborador usa ?perfil=colaborador. A homologacao da interface em navegador, administracao de contas/lojas, correcoes historicas, projecao integral e teste de identidade Firebase real continuam sendo portoes de liberacao.
