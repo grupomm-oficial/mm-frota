@@ -8,7 +8,7 @@ set local search_path = mm_frota_ops, pg_catalog;
 create table identity_config (issuer text primary key, audience text not null);
 create table stores (id text primary key, name text not null, active boolean not null);
 create table users (
-  id text primary key, name text not null, email text, username text
+  id text primary key, name text not null, email text, username text, must_change_password boolean not null default false
 );
 -- Separate authority from profile to avoid recursive RLS policies.
 create table memberships (

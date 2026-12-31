@@ -47,7 +47,11 @@ fleet-backup-*.json
 /docs/backup-e-restauracao.md
 *.mmfb
 /.mm-frota-backup-status.txt
+/.mm-frota-recovery-status.txt
+/.mm-frota-release-check-status.txt
 /.next-readonly/
 
 # Capturas locais da revisão visual.
 /artifacts/revisao-visual/
+
+/.mm-frota-supabase-preflight.json

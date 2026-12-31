@@ -69,3 +69,39 @@ npm run dev -- --hostname 127.0.0.1 --port 3017
 ```
 
 Abra http://127.0.0.1:3017/preview/supabase. A rota fica desativada em build de producao. A previa usa somente dados inventados, tokens de curta duracao e nao tem fallback para Firebase real. O modo colaborador usa ?perfil=colaborador. A homologacao da interface em navegador, administracao de contas/lojas, correcoes historicas, projecao integral e teste de identidade Firebase real continuam sendo portoes de liberacao.
+
+### Ensaio privado do backup real (31/12/2026)
+
+O comando SIMULAR-MIGRACAO-SUPABASE.cmd abre a copia criptografada mais recente
+no Windows, com senha oculta. A rotina somente le o arquivo local; nao chama
+Firebase, Supabase, GitHub ou Vercel. O comprovante SHA-256 da restauracao
+anterior e confrontado com o arquivo efetivamente aberto. O backup continua
+intacto e nunca e exportado em texto claro. O relatorio local ignorado pelo Git
+.mm-frota-supabase-preflight.json contem somente contagens, codigos de revisao,
+data da copia e hash do envelope criptografado.
+
+O projecao plan separa cada caminho original em projetado, revisao obrigatoria
+ou arquivo apenas. Campos originais e subcolecoes ficam no arquivo tipado;
+nenhum dado e substituido por dados atuais. Verifica vinculos, status,
+quilometragem, datas, versoes mensais e indices de login. IDs ausentes,
+valores incompatíveis e conflitos nao sao corrigidos automaticamente. Lojas
+legadas derivadas de identificadores textuais e valores padrao de compatibilidade
+devem ser revisados. O campo must_change_password e conservado no modelo
+relacional; nenhum hash ou senha e copiado. Os clientes continuam autenticando
+exclusivamente no Firebase ate validacao posterior da integracao de identidade.
+
+Esta conferencia e em memoria, nao uma importacao real. O teste
+projection-plan.test.mjs em CI aplica uma amostra exclusivamente ficticia nas
+tabelas PostgreSQL vazias, confere os registros e arquivo por leitura,
+valida as restricoes e executa ROLLBACK. Nao envia backup real, dados pessoais,
+segredos ou resultados de inventario para CI. A proxima etapa exige PostgreSQL
+local dedicado, descartavel e protegido (nao usar os outros projetos da
+organizacao), com protecao dos logs e rede. A importacao do backup privado
+e a comparacao dos relatorios reais ainda sao portoes de liberacao.
+
+Caso o backup nao inclua Firebase Authentication, a existencia das contas
+e o sucesso dos logins reais nao podem ser confirmados pelo arquivo.
+Nao exportar senhas, nao redefinir contas nem alterar claims nesta fase.
+Como a equipe pode continuar lancando dados, este ensaio nao comprova que o
+backup ainda representa a base atual; nova copia e reconciliacao imediatamente
+antes da troca continuam obrigatorias.

@@ -3,12 +3,13 @@ import { DocumentReference, GeoPoint, Timestamp, getFirestore } from "firebase-a
 import { getAuth } from "firebase-admin/auth";
 import { VectorValue } from "@google-cloud/firestore";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
-import { open, readFile, realpath } from "node:fs/promises";
+import { open, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import assert from "node:assert/strict";
+import { planFleetMigration } from "./fleet-migration-plan.mjs";
 
 // Local-only logical export, not the managed Firestore backup format.
 // Unknown types fail closed instead of silently losing data.
@@ -55,8 +56,12 @@ function unseal(file, password) {
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAAD(header);
     decipher.setAuthTag(file.subarray(-16));
-    const body = Buffer.concat([decipher.update(file.subarray(header.length, -16)), decipher.final()]);
-    try { return JSON.parse(body.toString("utf8")); } finally { body.fill(0); }
+    let body;
+    try { body = Buffer.concat([decipher.update(file.subarray(header.length, -16)), decipher.final()]); }
+    catch { throw new Error("BACKUP_PASSWORD_OR_INTEGRITY_INVALID"); }
+    try { return JSON.parse(body.toString("utf8")); }
+    catch { throw new Error("INVALID_BACKUP_CONTENT"); }
+    finally { body.fill(0); }
   } finally { key.fill(0); }
 }
 
@@ -75,7 +80,153 @@ function verify(data) {
   return { documents: data.documents.length, authUsers: data.auth?.length ?? null, authHashesPresent: data.auth?.filter(u => u.passwordHash).length ?? null };
 }
 
-async function readPassword(confirm = false) {
+// Reverse the logical export without coercing large integers or timestamps.
+// References to this database are remapped to the isolated recovery database.
+function decode(value, db, source) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return value;
+  const { t, v } = value;
+  switch (t) {
+    case "integer": return BigInt(v);
+    case "number": return v === "-0" ? -0 : Number(v);
+    case "timestamp": return new Timestamp(v[0], v[1]);
+    case "geo": return new GeoPoint(v[0], v[1]);
+    case "bytes": return Buffer.from(v, "base64");
+    case "reference":
+      if (v[0] !== source.project || v[1] !== source.database) throw new Error("CROSS_DATABASE_REFERENCE");
+      return db.doc(v[2]);
+    case "vector": return new VectorValue(v.map(item => decode(item, db, source)));
+    case "array": return v.map(item => decode(item, db, source));
+    case "map": return Object.fromEntries(v.map(([key, item]) => [key, decode(item, db, source)]));
+    default: throw new Error("UNSUPPORTED_BACKUP_TYPE");
+  }
+}
+
+function comparable(value, source, target) {
+  if (value === null || typeof value !== "object") return value;
+  const { t, v } = value;
+  if (t === "map") return { t, v: [...v].sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, comparable(item, source, target)]) };
+  if (t === "array" || t === "vector") return { t, v: v.map(item => comparable(item, source, target)) };
+  if (t === "reference" && v[0] === source.project && v[1] === source.database) return { t, v: [target.project, target.database, v[2]] };
+  return value;
+}
+
+async function restoreInEmulator(data, onProgress = async () => {}) {
+  verify(data);
+  if (process.env.FIRESTORE_EMULATOR_HOST !== "127.0.0.1:8085") throw new Error("LOCAL_EMULATOR_REQUIRED");
+  const project = "demo-mm-frota", database = "(default)";
+  const app = initializeApp({ projectId: project }, "backup-recovery");
+  const db = getFirestore(app, database);
+  db.settings({ useBigInt: true });
+  try {
+    await onProgress("VALIDANDO_EMULADOR_VAZIO");
+    if ((await db.listCollections()).length) throw new Error("RECOVERY_EMULATOR_NOT_EMPTY");
+    // Validate every document before the first write. Never write production.
+    const rows = data.documents.map(doc => ({ ref: db.doc(doc.path), fields: decode(doc.fields, db, data) }));
+    for (let i = 0; i < rows.length; i += 200) {
+      const batch = db.batch();
+      for (const row of rows.slice(i, i + 200)) batch.create(row.ref, row.fields);
+      await batch.commit();
+      await onProgress(`RESTAURADOS_${Math.min(i + 200, rows.length)}_DE_${rows.length}`);
+    }
+    await onProgress("COMPARANDO_DOCUMENTOS_RESTAURADOS");
+    const recovered = await exportDocuments(db, 10000, (visits) => {
+      if (visits % 500 === 0) console.log(`Comparacao local: ${visits} visitas.`);
+    });
+    const byPath = new Map(recovered.map(doc => [doc.path, doc.fields]));
+    if (byPath.size !== rows.length) throw new Error("RECOVERY_COUNT_MISMATCH");
+    for (const doc of data.documents) {
+      const expected = comparable(doc.fields, data, { project, database });
+      const actual = byPath.get(doc.path);
+      if (!actual) throw new Error("RECOVERY_DOCUMENT_MISSING");
+      try { assert.deepEqual(comparable(actual, { project, database }, { project, database }), expected); }
+      catch { throw new Error("RECOVERY_FIELD_MISMATCH"); }
+    }
+    return recovered.length;
+  } finally { await db.terminate(); await deleteApp(app); }
+}
+
+// Only extract fields needed by the migration planner; never print record IDs or contents.
+function migrationPlanFromBackup(data) {
+  verify(data);
+  const names = ["vehicles", "drivers", "routes", "maintenances", "fuelings"];
+  const fields = new Set(["status", "storeId", "vehicleId", "driverId", "active", "currentKm", "startKm", "endKm", "odometerKm", "operationsVersion", "activeRouteId", "activeMaintenanceId"]);
+  const rows = Object.fromEntries(names.map(name => [name, []]));
+  for (const doc of data.documents) {
+    const [collection, id, ...nested] = doc.path.split("/");
+    if (nested.length || !names.includes(collection)) continue;
+    const row = { id };
+    for (const [key, value] of doc.fields.v) {
+      if (!fields.has(key)) continue;
+      if (value === null || typeof value === "string" || typeof value === "boolean") row[key] = value;
+      else if (value?.t === "integer") {
+        const number = Number(value.v);
+        if (!Number.isSafeInteger(number)) throw new Error("UNSAFE_MIGRATION_INTEGER");
+        row[key] = number;
+      } else if (value?.t === "number") row[key] = Number(value.v);
+      else throw new Error("UNEXPECTED_MIGRATION_FIELD_TYPE");
+    }
+    rows[collection].push(row);
+  }
+  const plan = planFleetMigration(rows);
+  if (plan.changes.some(change => !Number.isFinite(change.patch.currentKm ?? 0))) throw new Error("INVALID_MIGRATION_KM");
+  return plan;
+}
+
+function checkMigrationFromBackup(data) {
+  const plan = migrationPlanFromBackup(data);
+  const types = {};
+  for (const conflict of plan.conflicts) {
+    let kind = "OUTRO";
+    if (conflict.includes("veiculo ou motorista inexistente")) kind = "ROTA_REFERENCIA_AUSENTE";
+    else if (conflict.includes("motorista inativo ou loja divergente")) kind = "ROTA_MOTORISTA_OU_LOJA";
+    else if (conflict.includes("operacoes simultaneas")) kind = conflict.startsWith("Motorista ") ? "MOTORISTA_ROTAS_SIMULTANEAS" : conflict.startsWith("Veiculo em manutencao ") ? "MANUTENCOES_SIMULTANEAS" : "VEICULO_ROTAS_SIMULTANEAS";
+    else if (conflict.includes("rota e manutencao abertas")) kind = "ROTA_E_MANUTENCAO";
+    else if (conflict.includes("veiculo inexistente")) kind = "MANUTENCAO_REFERENCIA_AUSENTE";
+    else if (conflict.includes("quilometragem invalida")) kind = "KM_INVALIDO";
+    else if (conflict.includes("loja historica ausente")) kind = "ROTA_SEM_LOJA_HISTORICA";
+    types[kind] = (types[kind] ?? 0) + 1;
+  }
+  const warnings = {};
+  for (const warning of plan.warnings) {
+    const kind = warning.includes("motorista inativo ou loja divergente") ? "ROTA_LEGADA_PRESERVADA" : "ENCERRAMENTO_ADMINISTRADOR";
+    warnings[kind] = (warnings[kind] ?? 0) + 1;
+  }
+  return { documents: data.documents.length, changes: plan.changes.length, conflicts: plan.conflicts.length, types, warnings };
+}
+
+const migrationCollections = ["vehicles", "drivers", "routes", "maintenances", "fuelings"];
+
+function assertLiveMatchesBackup(data, snapshots) {
+  const expected = new Map(data.documents.filter(doc => {
+    const parts = doc.path.split("/");
+    return parts.length === 2 && migrationCollections.includes(parts[0]);
+  }).map(doc => [doc.path, doc.fields]));
+  const current = snapshots.flatMap((snapshot, index) => snapshot.docs.map(row => ({
+    path: `${migrationCollections[index]}/${row.id}`, fields: encode(row.data()),
+  })));
+  if (current.length !== expected.size) throw new Error("BACKUP_STALE");
+  for (const row of current) {
+    if (!expected.has(row.path)) throw new Error("BACKUP_STALE");
+    // Compare complete documents, not only the fields used by the planner.
+    if (JSON.stringify(comparable(row.fields, data, data)) !== JSON.stringify(comparable(expected.get(row.path), data, data))) throw new Error("BACKUP_STALE");
+  }
+}
+
+async function checkLiveMigration(data) {
+  if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) throw new Error("EMULATOR_ENVIRONMENT_PRESENT");
+  const plan = migrationPlanFromBackup(data);
+  if (plan.conflicts.length || plan.changes.length > 450) throw new Error("MIGRATION_PLAN_NOT_SAFE");
+  const app = initializeApp({ projectId: data.project, credential: applicationDefault() }, "release-check");
+  const db = getFirestore(app, data.database);
+  db.settings({ useBigInt: true });
+  try {
+    const snapshots = await Promise.all(migrationCollections.map(name => db.collection(name).get()));
+    assertLiveMatchesBackup(data, snapshots);
+    return checkMigrationFromBackup(data);
+  } finally { await db.terminate(); await deleteApp(app); }
+}
+
+async function readPassword(confirm = false, onStage = async () => {}) {
   if (!process.stdin.isTTY) throw new Error("INTERACTIVE_TERMINAL_REQUIRED");
   const sink = new Writable({ write(_chunk, _encoding, cb) { cb(); } });
   const rl = createInterface({ input: process.stdin, output: sink, terminal: true });
@@ -85,6 +236,7 @@ async function readPassword(confirm = false) {
     process.stdout.write("\n");
     if (password.length < 16) throw new Error("SHORT_PASSWORD");
     if (confirm) {
+      await onStage("AGUARDANDO_REPETICAO_SENHA");
       process.stdout.write("Repita a senha: ");
       const repeated = await rl.question("");
       process.stdout.write("\n");
@@ -103,7 +255,7 @@ async function privatePath(path) {
   return resolve(folder, basename(path));
 }
 
-async function exportDocuments(db, maxVisits) {
+async function exportDocuments(db, maxVisits, onProgress = () => {}) {
   const documents = [];
   let visits = 0;
   async function walk(collections) {
@@ -116,6 +268,7 @@ async function exportDocuments(db, maxVisits) {
         const snap = await ref.get();
         if (snap.exists) documents.push({ path: ref.path, fields: encode(snap.data()) });
         await walk(await ref.listCollections());
+        onProgress(visits, documents.length);
       }
     }
   }
@@ -139,12 +292,25 @@ async function exportUsers(auth, maxUsers) {
 async function main() {
   const args = process.argv.slice(2);
   const arg = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const status = async value => {
+    if (args.includes("--local-status")) await writeFile(resolve(root, ".mm-frota-backup-status.txt"), `${value}\n`, "utf8").catch(() => undefined);
+  };
   if (args.includes("--self-test")) {
     const fixture = { format: "MM-FROTA-LOGICAL-1", project: "demo-mm-frota", database: "(default)", documents: [{ path: "test/fake", fields: encode({ int: 9007199254740993n, stamp: new Timestamp(1, 123), nan: NaN, negZero: -0, bytes: Buffer.from("fake"), pos: new GeoPoint(0, 0), array: [true, null], vector: new VectorValue([1, 2]), nested: { t: "map" } }) }], auth: [{ uid: "fake-user" }] };
     const password = "only-a-fictitious-self-test";
     const encrypted = seal(fixture, password);
     assert.deepEqual(unseal(encrypted, password), fixture);
+    assert.deepEqual(encode(decode(fixture.documents[0].fields, {}, fixture)), fixture.documents[0].fields);
+    assert.throws(() => decode({ t: "reference", v: ["another-project", "(default)", "test/fake"] }, {}, fixture), /CROSS_DATABASE_REFERENCE/);
     assert.deepEqual(verify(unseal(encrypted, password)), { documents: 1, authUsers: 1, authHashesPresent: 0 });
+    const sample = { ...fixture, documents: [{ path: "vehicles/demo", fields: encode({ currentKm: 10n, status: "disponivel" }) }] };
+    assert.deepEqual(checkMigrationFromBackup(sample), { documents: 1, changes: 1, conflicts: 0, types: {}, warnings: {} });
+    const matching = [{ docs: [{ id: "demo", data: () => ({ status: "disponivel", currentKm: 10n }) }] }, ...Array.from({ length: 4 }, () => ({ docs: [] }))];
+    assert.doesNotThrow(() => assertLiveMatchesBackup(sample, matching));
+    matching[0].docs[0].data = () => ({ status: "disponivel", currentKm: 11n });
+    assert.throws(() => assertLiveMatchesBackup(sample, matching), /BACKUP_STALE/);
+    const withConflict = { ...sample, documents: [...sample.documents, { path: "routes/demo", fields: encode({ status: "em_andamento", vehicleId: "demo", driverId: "missing" }) }] };
+    assert.deepEqual(checkMigrationFromBackup(withConflict).types, { ROTA_REFERENCIA_AUSENTE: 1 });
     assert.throws(() => unseal(encrypted, "incorrect"));
     encrypted[encrypted.length - 20] ^= 1;
     assert.throws(() => unseal(encrypted, password));
@@ -159,7 +325,64 @@ async function main() {
     console.log("SELF-TEST OK: typed values, encryption, invalid password, tampering, recursive traversal and limits, Auth pagination.");
     return;
   }
-  const output = await privatePath(arg("file"));
+  const output = await privatePath(arg("file") ?? process.env.MM_FROTA_BACKUP_FILE);
+  if (args.includes("--supabase-preflight")) {
+    // This code path performs no Firebase or PostgreSQL network requests.
+    // Output contains aggregates only; never emit paths, login names or raw rows.
+    const { planProjection } = await import("./supabase/projection-plan.mjs");
+    const resultPath=resolve(root,".mm-frota-supabase-preflight.json");
+    await writeFile(resultPath,JSON.stringify({status:"AWAITING_PASSWORD"}),"utf8");
+    try {
+      const file=await readFile(output);
+      const hash=createHash("sha256").update(file).digest("hex");
+      const proof=await readFile(resolve(root,".mm-frota-recovery-status.txt"),"utf8").catch(()=>"");
+      const recoveryConfirmed=proof.includes("SHA256:"+hash)&&/^RESTAURACAO_EMULADOR_OK_DOCUMENTOS_\d+/m.test(proof);
+      const data=unseal(file,await readPassword());
+      verify(data);
+      if(data.project!=="grupomm-frota-69a09"||data.database!=="(default)")throw Error("WRONG_BACKUP_PROJECT");
+      const {summary}=planProjection(data.documents,data.auth);
+      const report={status:"PREFLIGHT_COMPLETED",backupCompletedAt:typeof data.completedAt==="string"?data.completedAt:null,recoveryConfirmed,sourceFileSha256:hash,summary,realDatabaseImportPerformed:false,realAuthTestPerformed:false,productionModified:false};
+      await writeFile(resultPath,JSON.stringify(report,null,2),"utf8");
+      console.log("CONFERENCIA LOCAL CONCLUIDA:",JSON.stringify(summary,null,2));
+      console.log("Nenhum dado enviado ou alterado. Os numeros de revisao nao autorizam a publicacao.");
+      return;
+    } catch(error) {
+      const reason=/^[A-Z_]+$/.test(error?.message??"")?error.message:"PREFLIGHT_FAILED";
+      await writeFile(resultPath,JSON.stringify({status:"PREFLIGHT_FAILED",reason}),"utf8");
+      throw Error(reason);
+    }
+  }
+  if (args.includes("--restore-check")) {
+    await status("AGUARDANDO_SENHA_RECUPERACAO");
+    const file = await readFile(output);
+    const data = unseal(file, await readPassword());
+    if (data.project !== arg("project") || data.database !== "(default)") throw new Error("WRONG_BACKUP_PROJECT");
+    console.log(`Senha confirmada. Arquivo aberto e autenticado. Iniciando recuperacao local de ${data.documents.length} documentos.`);
+    const count = await restoreInEmulator(data, async stage => { console.log(stage); await status(stage); });
+    await status(`RESTAURACAO_EMULADOR_OK_DOCUMENTOS_${count}\nSHA256:${createHash("sha256").update(file).digest("hex")}`);
+    console.log(`RECUPERACAO FIRESTORE VALIDADA: ${count} documentos. Nenhum dado de producao foi alterado. Auth nao incluido.`);
+    return;
+  }
+  if (args.includes("--check-live")) {
+    if (arg("project") !== "grupomm-frota-69a09" || !args.includes("--maintenance-window")) throw new Error("EXPLICIT_CONFIRMATION_REQUIRED");
+    await status("COMPARANDO_BACKUP_COM_FIRESTORE");
+    const data = unseal(await readFile(output), await readPassword());
+    if (data.project !== arg("project") || data.database !== "(default)") throw new Error("WRONG_BACKUP_PROJECT");
+    const summary = await checkLiveMigration(data);
+    await status(`BASE_ATUAL_CONFERE_DOCUMENTOS_${summary.documents}_ALTERACOES_${summary.changes}_CONFLITOS_${summary.conflicts}`);
+    console.log("Base atual dos cadastros confere com o backup. Nenhuma escrita:", summary);
+    return;
+  }
+  if (args.includes("--check-migration")) {
+    await status("SIMULANDO_BACKUP");
+    const data = unseal(await readFile(output), await readPassword());
+    if (data.project !== arg("project") || data.database !== "(default)") throw new Error("WRONG_BACKUP_PROJECT");
+    const summary = checkMigrationFromBackup(data);
+    console.log("Simulacao local (nenhuma escrita):", summary);
+    await status(`SIMULACAO_DOCUMENTOS_${summary.documents}_ALTERACOES_${summary.changes}_CONFLITOS_${summary.conflicts}\nTIPOS:${JSON.stringify(summary.types)}\nAVISOS:${JSON.stringify(summary.warnings)}`);
+    if (summary.conflicts || summary.changes > 450) process.exitCode = 1;
+    return;
+  }
   if (args.includes("--verify")) {
     const file = await readFile(output);
     console.log("Verified:", verify(unseal(file, await readPassword())), "SHA256:", createHash("sha256").update(file).digest("hex"));
@@ -170,13 +393,32 @@ async function main() {
   if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) throw new Error("EMULATOR_ENVIRONMENT_PRESENT");
   const maxVisits = Number(arg("max-docs") ?? 1000), maxUsers = Number(arg("max-users") ?? 1000);
   if (!Number.isInteger(maxVisits) || maxVisits < 1 || maxVisits > 10000 || !Number.isInteger(maxUsers) || maxUsers < 1 || maxUsers > 10000) throw new Error("INVALID_LIMIT");
-  const password = await readPassword(true);
+  await status("AGUARDANDO_SENHA");
+  const password = await readPassword(true, status);
+  console.log("Senha confirmada. Conectando ao Firestore; aguarde, isso pode levar alguns minutos.");
+  await status("CONECTANDO_FIRESTORE");
   const app = initializeApp({ projectId: project, credential: applicationDefault() });
   const db = getFirestore(app, database);
   db.settings({ useBigInt: true });
   try {
     const startedAt = new Date().toISOString();
-    const documents = await exportDocuments(db, maxVisits);
+    let lastProgress = Date.now();
+    let visited = 0;
+    const heartbeat = setInterval(() => {
+      console.log(`Backup em andamento: ${visited} visitas concluidas. Nao feche a janela.`);
+    }, 15000);
+    let documents;
+    try {
+      documents = await exportDocuments(db, maxVisits, (visits) => {
+        visited = visits;
+        if (Date.now() - lastProgress >= 5000 || visits === 1) {
+          lastProgress = Date.now();
+          void status(`LENDO_FIRESTORE_${visits}`);
+        }
+      });
+    } finally { clearInterval(heartbeat); }
+    console.log("Leitura concluida. Criptografando e verificando o arquivo.");
+    await status("CRIPTOGRAFANDO");
     const auth = args.includes("--include-auth") ? await exportUsers(getAuth(app), maxUsers) : null;
     const data = { format: "MM-FROTA-LOGICAL-1", project, database, startedAt, completedAt: new Date().toISOString(), documents, auth };
     const summary = verify(data);
@@ -187,11 +429,22 @@ async function main() {
     const saved = await readFile(output);
     assert.deepEqual(unseal(saved, password), data);
     console.log("Local backup verified:", summary, "SHA256:", createHash("sha256").update(saved).digest("hex"));
+    if (args.includes("--release-backup")) {
+      const plan = checkMigrationFromBackup(data);
+      console.log("Simulacao da nova copia:", plan);
+      await status(`SIMULACAO_DOCUMENTOS_${plan.documents}_ALTERACOES_${plan.changes}_CONFLITOS_${plan.conflicts}\nTIPOS:${JSON.stringify(plan.types)}\nAVISOS:${JSON.stringify(plan.warnings)}\nSHA256:${createHash("sha256").update(saved).digest("hex")}`);
+      if (plan.conflicts || plan.changes > 450) process.exitCode = 1;
+    }
   } finally { await db.terminate(); await deleteApp(app); }
 }
 
-main().catch(error => {
+main().catch(async error => {
   // Never show document contents, credentials or private authentication metadata.
-  console.error("Backup not completed. Error:", /^[A-Z_]+$/.test(error?.message ?? "") ? error.message : "CHECK_AUTHORIZATION_PATH_QUOTA_OR_INTEGRITY");
+  const reason = /^[A-Z_]+$/.test(error?.message ?? "") ? error.message : "CHECK_AUTHORIZATION_PATH_QUOTA_OR_INTEGRITY";
+  console.error("Backup not completed. Error:", reason);
+  if (process.argv.includes("--local-status")) {
+    const grpcCode = Number.isInteger(error?.code) && error.code >= 1 && error.code <= 16 ? ` GRPC_${error.code}` : "";
+    await writeFile(resolve(root, ".mm-frota-backup-status.txt"), `ERRO_${reason}${grpcCode}\n`, "utf8").catch(() => undefined);
+  }
   process.exitCode = 1;
 });
