@@ -3,7 +3,8 @@ import { buildReportAnalytics, type ReportVehicleRecord, type ReportRouteRecord,
 
 // Deliberately separate from the live Firestore repository and AuthContext.
 // Only the local fixture gateway is allowed in this phase; no hosted project.
-type FirebaseSession = { currentUser: { uid: string; getIdToken(forceRefresh?: boolean): Promise<string> } | null };
+export type FixtureSession = { currentUser: { uid: string; getIdToken(forceRefresh?: boolean): Promise<string> } | null };
+export type FixtureOptions = { enabled:boolean; apiUrl:string; session:FixtureSession; fetcher?:typeof fetch };
 const nullableText = z.string().nullable();
 const id = z.string().min(1);
 const km = z.number().finite().nonnegative().max(1_000_000_000);
@@ -26,7 +27,7 @@ const bundleSchema = z.object({
 });
 
 export class SupabaseHomologationError extends Error {
-  constructor(public readonly code: "DISABLED" | "SESSION" | "TRANSPORT" | "FORBIDDEN" | "INVALID_DATA") {
+  constructor(public readonly code: "DISABLED" | "SESSION" | "TRANSPORT" | "FORBIDDEN" | "INVALID_DATA" | "CONFLICT" | "REJECTED") {
     super(`Homologação Supabase: ${code}`);
     this.name = "SupabaseHomologationError";
   }
@@ -70,10 +71,7 @@ export function parseSupabaseReportBundle(payload: unknown, expectedUid: string)
   return { profile:b.profile, vehicles, routes, refuels, maintenances };
 }
 
-export async function loadSupabaseReportHomologation(options: {
-  enabled: boolean; apiUrl: string; session: FirebaseSession; monthKey: string;
-  fetcher?: typeof fetch;
-}) {
+export async function callFixtureRpc(options: FixtureOptions, rpc: "read_report_bundle" | "execute_fleet_command" | "prepare_month_closing" | "read_closing_versions", body?: object) {
   if (!options.enabled || process.env.NODE_ENV === "production") throw new SupabaseHomologationError("DISABLED");
   let base: URL;
   try { base = new URL(options.apiUrl); } catch { throw new SupabaseHomologationError("DISABLED"); }
@@ -95,17 +93,29 @@ export async function loadSupabaseReportHomologation(options: {
   } catch { throw new SupabaseHomologationError("SESSION"); }
   let response: Response;
   try {
-    response = await (options.fetcher ?? fetch)(new URL("rpc/read_report_bundle",base), {
-      method:"GET", headers:{ Authorization:`Bearer ${token}`, "Accept-Profile":"mm_frota_api", Accept:"application/json" },
+    response = await (options.fetcher ?? fetch)(new URL(`rpc/${rpc}`,base), {
+      method:body ? "POST" : "GET", headers:{ Authorization:`Bearer ${token}`, "Accept-Profile":"mm_frota_api", "Content-Profile":"mm_frota_api", Accept:"application/json", ...(body ? {"Content-Type":"application/json"} : {}) },
+      ...(body ? {body:JSON.stringify(body)} : {}),
       cache:"no-store", redirect:"error", credentials:"omit", signal:AbortSignal.timeout(15000),
     });
   } catch { throw new SupabaseHomologationError("TRANSPORT"); }
   if (response.status === 401 || response.status === 403) throw new SupabaseHomologationError("FORBIDDEN");
-  if (!response.ok) throw new SupabaseHomologationError("TRANSPORT");
+  if (!response.ok) {
+    let code:unknown;
+    try { code=(await response.json()).code; } catch { /* no trusted error body */ }
+    if (code==="40001" || code==="23505") throw new SupabaseHomologationError("CONFLICT");
+    if (typeof code==="string" && (code.startsWith("22") || code==="23514")) throw new SupabaseHomologationError("REJECTED");
+    throw new SupabaseHomologationError("TRANSPORT");
+  }
   let payload: unknown;
   try { payload = await response.json(); } catch { throw new SupabaseHomologationError("INVALID_DATA"); }
   if (options.session.currentUser !== user) throw new SupabaseHomologationError("SESSION");
-  const bundle = parseSupabaseReportBundle(payload,user.uid);
+  return {payload,uid:user.uid};
+}
+
+export async function loadSupabaseReportHomologation(options: FixtureOptions & {monthKey:string}) {
+  const {payload,uid}=await callFixtureRpc(options,"read_report_bundle");
+  const bundle = parseSupabaseReportBundle(payload,uid);
   return { ...bundle, analytics:buildReportAnalytics({ monthKey:options.monthKey, vehicles:bundle.vehicles,
     routes:bundle.routes, refuels:bundle.refuels, maintenances:bundle.maintenances }) };
 }

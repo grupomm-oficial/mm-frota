@@ -30,6 +30,7 @@ jobs:
       - run: node --test scripts/supabase/migration-contract.test.mjs
       - run: npm ci
       - run: npx --no-install tsx --test scripts/supabase/report-integration.test.ts
+      - run: npx --no-install tsx --test scripts/supabase/write-integration.test.ts
       - name: PostgreSQL isolado (somente dados ficticios)
         env:
           PGHOST: 127.0.0.1
@@ -46,6 +47,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f docs/supabase/operational-schema-test.sql
           psql -v ON_ERROR_STOP=1 -f docs/supabase/report-api-draft.sql
           psql -v ON_ERROR_STOP=1 -f docs/supabase/report-api-test.sql
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/write-api-draft.sql
           psql -v ON_ERROR_STOP=1 -c "create role fixture_gateway login noinherit password 'fixture-only-gateway'; grant anon, authenticated to fixture_gateway;"
           docker run --detach --name mm-frota-postgrest --network host \
             -e PGRST_DB_URI=postgres://fixture_gateway:fixture-only-gateway@127.0.0.1:5432/mm_frota_fixture \
@@ -57,6 +59,9 @@ jobs:
             sleep 1
           done
           MM_FROTA_FIXTURE_HTTP=1 npx --no-install tsx --test scripts/supabase/report-integration.test.ts
+          psql -v ON_ERROR_STOP=1 -c "update mm_frota_ops.vehicles set current_km=155 where id='v1';"
+          TZ=America/Sao_Paulo MM_FROTA_FIXTURE_HTTP=1 npx --no-install tsx --test scripts/supabase/write-integration.test.ts
+          psql -v ON_ERROR_STOP=1 -f docs/supabase/write-api-verify.sql
           bash scripts/supabase/concurrency-fixtures.sh
       - name: Stop fixture gateway
         if: always()

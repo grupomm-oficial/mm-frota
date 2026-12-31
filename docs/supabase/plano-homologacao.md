@@ -32,6 +32,12 @@ O provedor Firebase Auth permanece do lado da identidade; o PostgreSQL passa a g
 
 ## Portões de validação
 
+### Operações transacionais (rascunho em homologação)
+
+`write-api-draft.sql` e `lib/supabase-write-homologation.ts` implementam início, encerramento, cancelamento e observações de rotas; criação de abastecimentos; início e conclusão de manutenções; preparação, gravação e leitura de versões de fechamento mensal. Cada comando valida identidade, vínculo, estado e campos no banco, grava auditoria e recibo de idempotência na mesma transação. O papel de escrita é privado, sem login e sem bypass de RLS; o cliente não ganha permissões de escrita nas tabelas. Um bloqueio transacional global serializa os comandos do protótipo, além dos índices únicos de reserva. O identificador de requisição precisa ser mantido caso a resposta de rede seja perdida. O fechamento congela dados de origem da competência (fuso America/Sao_Paulo), sem confiar em totais enviados pelo navegador, e exige revisão esperada e SHA-256 do conteúdo revisado. Versões legadas continuam imutáveis. O adaptador permanece restrito a tokens fictícios e ao gateway local; nenhuma tela operacional foi conectada.
+
+O arquivo `write-integration.test.ts` verifica o ciclo operacional por HTTP, inclusive concorrência, idempotência, invalidação da conferência e atualização de fechamento, e `write-api-verify.sql` confere registros, quilometragem, auditoria e permissões diretamente no PostgreSQL. Ainda faltam correções administrativas gerais, semântica segura de exclusão/arquivamento, CRUD de cadastros, apresentação de versões de fechamento no layout existente, projeção íntegra do backup real e validação de autenticação real. Não autoriza publicação.
+
 - [ ] Contrato tipado e teste de arquivo privado em PostgreSQL descartável.
 - [ ] Inventário privado de campos, relações e exceções reais, sem dados no repositório.
 - [ ] Migrações SQL versionadas, tabelas operacionais e APIs; RLS e grants explícitos, acesso negado por padrão; testes com perfis fictícios, acesso cruzado e sem sessão.
