@@ -343,7 +343,7 @@ async function main() {
       const {summary,dispositions}=planProjection(data.documents,data.auth);
       const {diagnoseLegacy}=await import("./supabase/legacy-diagnostics.mjs");
       const diagnostics=diagnoseLegacy(data.documents,dispositions);
-      const report={status:"PREFLIGHT_COMPLETED",projectionVersion:"legacy-2",backupCompletedAt:typeof data.completedAt==="string"?data.completedAt:null,recoveryConfirmed,sourceFileSha256:hash,summary,diagnostics,realDatabaseImportPerformed:false,realAuthTestPerformed:false,productionModified:false};
+      const report={status:"PREFLIGHT_COMPLETED",projectionVersion:"legacy-3",backupCompletedAt:typeof data.completedAt==="string"?data.completedAt:null,recoveryConfirmed,sourceFileSha256:hash,summary,diagnostics,realDatabaseImportPerformed:false,realAuthTestPerformed:false,productionModified:false};
       await writeFile(resultPath,JSON.stringify(report,null,2),"utf8");
       console.log("CONFERENCIA LOCAL CONCLUIDA:",JSON.stringify(summary,null,2));
       console.log("Nenhum dado enviado ou alterado. Os numeros de revisao nao autorizam a publicacao.");

@@ -128,3 +128,14 @@ nomes, caminhos ou IDs reais. A CI testa amostras ficticias das formas antigas
 e suas restricoes. Reexecute SIMULAR-MIGRACAO-SUPABASE.cmd com a copia privada
 para comparar a versao legacy-2 ao resultado anterior. Nenhuma mudanca e
 aplicada aos documentos originais e nenhuma liberacao e autorizada.
+
+### Ultima excecao de formato do indice de login (legacy-3)
+
+A segunda leitura privada encontrou um indice de login com e-mail mas sem
+userId ou uid. O esquema privado agora aceita source_user_id nulo somente
+quando a causa registrada e UID_NOT_RECORDED. O registro e o conteudo original
+continuam preservados, sem deduzir UID por e-mail ou criar uma permissao.
+O login atual consulta o indice Firebase por e-mail e autentica no Firebase;
+esse fluxo permanece intacto. Antes de desativar o indice antigo, verificar
+se esse alias e usado e se o UID autenticado corresponde a um perfil ativo.
+A classificacao de compatibilidade de dados nao equivale a validar o login.

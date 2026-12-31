@@ -73,6 +73,7 @@ test("PostgreSQL fixture imports projected rows and confirms private archive rea
 
 const legacyFixtures=[
  doc("usernames/old-login",{email:"old@example.invalid",userId:"deleted-profile"}),
+ doc("usernames/email-only",{email:"fixture@example.invalid"}),
  doc("drivers/legacy-driver",{name:"Fixture old driver",storeId:"fixture-store",active:true,responsibleUserId:"deleted-profile"}),
  doc("routes/legacy-route",{...vehicle,vehicleId:"deleted-vehicle",driverId:"deleted-driver",driverName:"Historic driver",responsibleUserId:"deleted-profile",status:"finalizada",startKm:10,endKm:20,distanceKm:10,startAt:"2026-12-29T10:00",endAt:"2026-12-29T10:30"}),
  doc("routes/legacy-cancel",{...vehicle,driverId:"fixture-d",driverName:"Fixture driver",status:"cancelada",startKm:10,startAt:instant}),
@@ -92,7 +93,9 @@ test("legacy historical references, cancellations, date forms, login quarantine 
  assert.equal(p.rows.users.length,1);
  assert.equal(p.rows.memberships.length,1);
  assert.equal(p.rows.usernames.length,1);
- assert.equal(p.rows.legacy_login_indexes[0].source_user_id,"deleted-profile");
+ assert.equal(p.rows.legacy_login_indexes.find(r=>r.username==="old-login").source_user_id,"deleted-profile");
+ assert.equal(p.rows.legacy_login_indexes.find(r=>r.username==="email-only").source_user_id,null);
+ assert.equal(p.rows.legacy_login_indexes.find(r=>r.username==="email-only").reason,"UID_NOT_RECORDED");
  assert.equal(p.rows.drivers.find(r=>r.id==="legacy-driver").responsible_user_id,null);
  const route=p.rows.operations.find(r=>r.id==="legacy-route");
  assert.equal(route.vehicle_id,null);
@@ -103,7 +106,7 @@ test("legacy historical references, cancellations, date forms, login quarantine 
  assert.equal(p.rows.legacy_monthly_summaries[0].total_cost,125);
  assert.equal(p.rows.monthly_versions.length,2);
  assert.equal(p.summary.accounts.loginIndexes,1);
- assert.equal(p.summary.compatibility.blockedLoginIndexes,1);
+ assert.equal(p.summary.compatibility.blockedLoginIndexes,2);
  assert.equal(p.archive.rows.length,data.length);
 });
 test("historical compatibility imports in PostgreSQL and rolls back",{skip:process.env.MM_FROTA_PROJECTION_SQL!=="1"},async()=>{

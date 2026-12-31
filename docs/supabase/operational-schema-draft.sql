@@ -107,7 +107,8 @@ create table legacy_monthly_summaries (
 );
 -- Orphaned login indexes are quarantined; no client grants, no authority.
 create table legacy_login_indexes (
-  username text primary key, source_user_id text not null, email text not null, reason text not null
+  username text primary key, source_user_id text, email text not null, reason text not null,
+  check ((reason='UID_NOT_RECORDED' and source_user_id is null) or (reason='PROFILE_NOT_FOUND' and source_user_id is not null))
 );
 create table audit_logs (
   id text primary key, target_collection text not null, target_id text not null, action text not null,

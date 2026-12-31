@@ -111,7 +111,13 @@ export function planProjection(documents, auth=null) {
     add(r,"users",{id:r.document_id,name,email,username,must_change_password:flag===true});users.add(r.document_id);
   });
   for(const r of rootsByName.usernames)checks(r,()=>{
-    const user_id=text(f(r,"userId"),true),email=text(f(r,"email"),true);
+    const rawUid=f(r,"userId"),email=text(f(r,"email"),true);
+    if(rawUid==null){
+      // Some legacy indexes contain only email. Never derive account identity
+      // from matching addresses; keep the exact original in the private archive.
+      add(r,"legacy_login_indexes",{username:r.document_id,source_user_id:null,email,reason:"UID_NOT_RECORDED"},"BLOCKED_LEGACY_LOGIN");compatibility.blockedLoginIndexes++;return;
+    }
+    const user_id=text(rawUid,true);
     if(!users.has(user_id)){
       // An orphaned index cannot authenticate or confer permissions.
       add(r,"legacy_login_indexes",{username:r.document_id,source_user_id:user_id,email,reason:"PROFILE_NOT_FOUND"},"BLOCKED_LEGACY_LOGIN");compatibility.blockedLoginIndexes++;return;
