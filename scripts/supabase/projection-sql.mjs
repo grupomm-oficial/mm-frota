@@ -14,12 +14,15 @@ const columns={
  legacy_monthly_summaries:["month_key","total_km","total_liters","fuel_cost","maintenance_cost","total_cost","typed_snapshot"],legacy_login_indexes:["username","source_user_id","email","reason"],
  audit_logs:["id","target_collection","target_id","action","actor_id","actor_name","occurred_at","before_data","after_data"],
 };
-function literal(value){
+export function literal(value){
  const json=JSON.stringify(value);let tag;
  do{tag="$mm"+randomUUID().replaceAll("-","")+"$";}while(json.includes(tag));
  return tag+json+tag+"::jsonb";
 }
-export function buildRollbackSql(plan){
+function block(body){let tag;do{tag="$block"+randomUUID().replaceAll("-","")+"$";}while(body.includes(tag));return "do "+tag+" begin "+body+" end "+tag+";";}
+export function buildImportSql(plan,{database="mm_frota_fixture",commit=false}={}){
+ if(!["mm_frota_fixture","mm_frota_private"].includes(database)||commit&&database!=="mm_frota_private")throw Error("UNSAFE_DATABASE");
+ if(commit&&(plan.summary.reviewRequired!==0||plan.summary.archiveOnly!==0))throw Error("UNRESOLVED_PROJECTION");
  const batch=randomUUID(), statements=["begin;","set local statement_timeout='90s';","set local lock_timeout='5s';","set local search_path=pg_catalog;"];
  const maps={
   "mm_frota_import.batches":[{id:batch,source_sha256:plan.archive.manifest.source_sha256,expected_documents:plan.archive.manifest.total}],
@@ -30,7 +33,8 @@ export function buildRollbackSql(plan){
  // Explicitly require an empty isolated fixture database. No destructive
  // action even if someone runs the file against the wrong local instance.
  const all=[...Object.keys(maps),"mm_frota_ops.identity_config"];
- statements.push("do $$ begin if current_database()<>'mm_frota_fixture' then raise exception 'NOT_FIXTURE'; end if; "+all.map(t=>"if exists(select 1 from "+t+") then raise exception 'NONEMPTY_FIXTURE'; end if;").join(" ")+" end $$;");
+ statements.push(block("if current_database()<>'"+database+"' then raise exception 'NOT_FIXTURE'; end if; "+all.map(t=>"if exists(select 1 from "+t+") then raise exception 'NONEMPTY_FIXTURE'; end if;").join(" ")));
+ const readback=["begin;","set local statement_timeout='90s';","set local search_path=pg_catalog;"];
  for(const [table,values] of Object.entries(maps)){
   if(!values.length)continue;
   const cols=columns[table.split(".")[1]]??Object.keys(values[0]);
@@ -38,13 +42,16 @@ export function buildRollbackSql(plan){
   const expected="select "+list+" from jsonb_populate_recordset(null::"+table+","+literal(values)+")";
   statements.push("insert into "+table+"("+list+") "+expected+";");
   const actual="select "+list+" from "+table;
-  statements.push("do $$ begin if exists(("+actual+" except all "+expected+") union all ("+expected+" except all "+actual+")) then raise exception 'ROW_READBACK_MISMATCH'; end if; end $$;");
+  const verify=block("if exists(("+actual+" except all "+expected+") union all ("+expected+" except all "+actual+")) then raise exception 'ROW_READBACK_MISMATCH'; end if;");
+  statements.push(verify);readback.push(verify);
  }
  statements.push("set constraints all immediate;");
- statements.push("select jsonb_build_object('archiveRows',coalesce((select jsonb_agg(to_jsonb(d)-'batch_id' order by source_path) from mm_frota_import.documents d),'[]'::jsonb),'dispositions',(select count(*) from mm_frota_ops.projection_dispositions));");
- statements.push("rollback;");
- return statements.join("\n");
+ const verifyArchiveSql="select jsonb_build_object('archiveRows',coalesce((select jsonb_agg(to_jsonb(d)-'batch_id' order by source_path) from mm_frota_import.documents d),'[]'::jsonb),'dispositions',(select count(*) from mm_frota_ops.projection_dispositions));";
+ if(!commit)statements.push(verifyArchiveSql);readback.push(verifyArchiveSql,"rollback;");
+ statements.push(commit?"commit;":"rollback;");
+ return {sql:statements.join("\n"),readbackSql:readback.join("\n"),batch};
 }
+export function buildRollbackSql(plan){return buildImportSql(plan).sql;}
 // For synthetic CI only at this phase. Real backup data never reaches CI.
 // A future private localhost run needs an independently provisioned,
 // disposable database with logging and network access reviewed first.

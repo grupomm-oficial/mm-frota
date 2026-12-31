@@ -29,6 +29,7 @@ jobs:
           node-version: 24
       - run: node --test scripts/supabase/migration-contract.test.mjs scripts/supabase/projection-plan.test.mjs
       - run: npm ci
+      - run: node --import tsx --test scripts/supabase/private-report-check.test.mjs
       - run: npx --no-install tsx --test scripts/supabase/report-integration.test.ts
       - run: npx --no-install tsx --test scripts/supabase/write-integration.test.ts
       - run: npx --no-install tsx --test scripts/supabase/catalog-integration.test.ts
@@ -68,6 +69,13 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f docs/supabase/write-api-verify.sql
           TZ=America/Sao_Paulo MM_FROTA_FIXTURE_HTTP=1 npx --no-install tsx --test scripts/supabase/catalog-integration.test.ts
           bash scripts/supabase/concurrency-fixtures.sh
+          createdb -w mm_frota_private
+          PGDATABASE=mm_frota_private psql -v ON_ERROR_STOP=1 -c "create schema auth; grant usage on schema auth to authenticated; create function auth.jwt() returns jsonb language sql stable as \$\$ select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb \$\$;"
+          PGDATABASE=mm_frota_private psql -v ON_ERROR_STOP=1 -f docs/supabase/archive-schema-draft.sql
+          PGDATABASE=mm_frota_private psql -v ON_ERROR_STOP=1 -f docs/supabase/operational-schema-draft.sql
+          PGDATABASE=mm_frota_private psql -v ON_ERROR_STOP=1 -f docs/supabase/report-api-draft.sql
+          TZ=America/Sao_Paulo PGDATABASE=mm_frota_private MM_FROTA_PRIVATE_SQL_CI=1 node --import tsx --test scripts/supabase/private-report-check.test.mjs
+          dropdb -w mm_frota_private
       - name: Stop fixture gateway
         if: always()
         run: docker rm -f mm-frota-postgrest || true

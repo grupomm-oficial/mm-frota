@@ -139,3 +139,41 @@ O login atual consulta o indice Firebase por e-mail e autentica no Firebase;
 esse fluxo permanece intacto. Antes de desativar o indice antigo, verificar
 se esse alias e usado e se o UID autenticado corresponde a um perfil ativo.
 A classificacao de compatibilidade de dados nao equivale a validar o login.
+
+### Importacao real local e verificacao relacional
+
+Instale PostgreSQL 17 para Windows (servidor e ferramentas de linha de comando).
+O script IMPORTAR-SUPABASE-LOCAL.cmd detecta a instalacao em Program Files
+ou PATH, seleciona o backup previamente conferido na versao legacy-3 e
+solicita a senha oculta. Nao usa conexoes de ambiente, o servidor padrao,
+projetos Supabase hospedados ou credenciais da producao. Cria uma instancia
+transitoria PostgreSQL 17 em subpasta privada do TEMP (ACL do usuario e
+SYSTEM, senha aleatoria SCRAM, porta aleatoria em 127.0.0.1). Os dados ficam
+em claro apenas nos arquivos privados da instancia enquanto o ensaio roda;
+nao os use se a seguranca do computador/disco nao for adequada. O script
+encerra a instancia e remove exclusivamente a pasta que criou. A exclusao
+normal nao equivale a apagamento forense; caso haja falha de encerramento,
+a pasta privada permanece para limpeza controlada. O backup criptografado
+original nunca e apagado.
+
+O importador exige o hash do backup validado, zero incompatibilidades,
+banco isolado vazio, grava o arquivo tipado e a projecao em transacao,
+confere todos os campos e confirma o commit. Reconecta em outro processo,
+rele os registros, hashes e disposicoes, compara novamente e testa a API
+de leitura com perfis sinteticos em transacoes revertidas; nenhuma identidade
+de teste persiste. O comparador usa o motor original de relatorios para
+conferir o escopo de cada perfil e 13 metricas mensais, sem substituir os
+valores historicos dos fechamentos. O relatorio local ignorado pelo Git
+.mm-frota-supabase-import.json contem apenas resultados agregados. A CI
+reproduz o commit, reconexao, comparacao e RLS com dados ficticios em um
+banco descartavel. A criacao da instancia privada Windows precisa ser
+validada na propria maquina.
+
+Se autorizado no comando, a consulta ao Firebase Authentication e somente
+de leitura: compara UID, e-mail, estado de acesso, indices e o alias sem
+UID com os perfis do backup, sem guardar hash de senha, redefinir credenciais
+ou fazer login. Nao comprova senhas, tokens reais ou autentificacao futura
+no Supabase. Conservar o resolver de logins e Firebase Authentication ate
+validacao de identidade real. Nenhuma leitura Firestore e realizada neste
+ensaio. O backup de 29/12 apenas confirma a copia dessa data; nova copia
+e reconciliacao na janela de corte continuam obrigatorias.

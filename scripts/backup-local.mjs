@@ -326,6 +326,54 @@ async function main() {
     return;
   }
   const output = await privatePath(arg("file") ?? process.env.MM_FROTA_BACKUP_FILE);
+  if (args.includes("--supabase-private-import")) {
+    const resultPath=resolve(root,".mm-frota-supabase-import.json");
+    const report={status:"PREPARING",productionModified:false,realDatabaseImportPerformed:false,realAuthTestPerformed:false};
+    const save=async(stage)=>{report.status=stage;await writeFile(resultPath,JSON.stringify(report,null,2),"utf8");console.log(stage);};
+    try {
+      await save("CHECKING_LOCAL_POSTGRES");
+      const {checkLocalPostgres,importPrivateBackup}=await import("./supabase/private-postgres.mjs");
+      checkLocalPostgres();
+      const file=await readFile(output),hash=createHash("sha256").update(file).digest("hex");
+      const prior=JSON.parse(await readFile(resolve(root,".mm-frota-supabase-preflight.json"),"utf8"));
+      if(prior.status!=="PREFLIGHT_COMPLETED"||prior.projectionVersion!=="legacy-3"||prior.sourceFileSha256!==hash||prior.summary?.reviewRequired!==0||!prior.recoveryConfirmed)throw Error("VERIFIED_BACKUP_REQUIRED");
+      await save("AWAITING_PASSWORD");
+      const data=unseal(file,await readPassword());verify(data);
+      if(data.project!=="grupomm-frota-69a09"||data.database!=="(default)")throw Error("WRONG_BACKUP_PROJECT");
+      const {planProjection}=await import("./supabase/projection-plan.mjs");
+      const plan=planProjection(data.documents,data.auth);
+      if(plan.summary.reviewRequired||plan.summary.archiveOnly)throw Error("UNRESOLVED_PROJECTION");
+      report.sourceFileSha256=hash;report.sourceCompletedAt=data.completedAt;report.documents=plan.summary.archiveDocuments;
+      process.env.TZ="America/Sao_Paulo";
+      const imported=await importPrivateBackup(data.documents,plan,save);
+      Object.assign(report,imported,{realDatabaseImportPerformed:true});
+      await save("PRIVATE_IMPORT_VERIFIED");
+      if(args.includes("--read-only-auth-check")){
+        await save("CHECKING_AUTH_DIRECTORY_READ_ONLY");
+        if(process.env.FIREBASE_AUTH_EMULATOR_HOST||process.env.FIRESTORE_EMULATOR_HOST)throw Error("EMULATOR_ENVIRONMENT_PRESENT");
+        const app=initializeApp({projectId:data.project,credential:applicationDefault()},"private-auth-check");
+        try{
+          const accounts=[];let pageToken;
+          do{
+            const page=await getAuth(app).listUsers(1000,pageToken);
+            accounts.push(...page.users.map(u=>({uid:u.uid,email:u.email,disabled:u.disabled})));
+            if(accounts.length>10000)throw Error("AUTH_DIRECTORY_LIMIT");
+            pageToken=page.pageToken;
+          }while(pageToken);
+          const {checkAuthDirectory}=await import("./supabase/auth-directory-check.mjs");
+          report.authDirectory=checkAuthDirectory(plan,accounts);
+          report.authDirectoryReadOnlyCompleted=true;
+        }finally{await deleteApp(app);}
+      }
+      await save("PRIVATE_IMPORT_COMPLETED");
+      console.log("Importacao, leitura e comparacao concluidas. A instancia temporaria foi removida.");
+      console.log("Senhas e autenticacao real ainda exigem validacao; nao publique.");
+      return;
+    }catch(error){
+      report.reason=/^[A-Z_]+$/.test(error?.message??"")?error.message:"PRIVATE_IMPORT_FAILED";
+      await save("PRIVATE_IMPORT_INTERRUPTED");throw Error(report.reason);
+    }
+  }
   if (args.includes("--supabase-preflight")) {
     // This code path performs no Firebase or PostgreSQL network requests.
     // Output contains aggregates only; never emit paths, login names or raw rows.

@@ -55,3 +55,5 @@ fleet-backup-*.json
 /artifacts/revisao-visual/
 
 /.mm-frota-supabase-preflight.json
+
+/.mm-frota-supabase-import.json
