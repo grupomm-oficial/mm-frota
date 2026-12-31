@@ -102,7 +102,7 @@ declare
   f mm_frota_ops.fuelings%rowtype; receipt mm_frota_ops.write_receipts%rowtype;
   target_id text; target_collection text; allowed text[]; before_data jsonb; after_data jsonb; result jsonb;
   odometer numeric; cost numeric; liters numeric; price numeric; started timestamptz; happened timestamptz;
-  expected_rev integer; next_rev integer; candidate jsonb; snapshot jsonb; reason text; kind text;
+  expected_rev integer; next_rev integer; candidate jsonb; snapshot jsonb; reason text; op_kind text;
 begin
   actor:=mm_frota_ops.actor_id();
   select u.name, mem.role='admin' into actor_name,admin from mm_frota_ops.memberships mem join mm_frota_ops.users u on u.id=mem.user_id where mem.user_id=actor and mem.active;
@@ -149,13 +149,13 @@ begin
     after_data:=jsonb_build_object('monthKey',target_id,'revision',next_rev,'reason',reason,'fingerprint',candidate->>'fingerprint');
     result:=jsonb_build_object('id',target_id,'revision',next_rev);
   else
-    kind:=case when action like 'route.%' then 'route' when action like 'maintenance.%' then 'maintenance' else 'fueling' end;
-    target_collection:=case kind when 'route' then 'routes' when 'maintenance' then 'maintenances' else 'fuelings' end;
+    op_kind:=case when action like 'route.%' then 'route' when action like 'maintenance.%' then 'maintenance' else 'fueling' end;
+    target_collection:=case op_kind when 'route' then 'routes' when 'maintenance' then 'maintenances' else 'fuelings' end;
     if action in ('route.start','maintenance.start','fueling.create') then
       select * into v from mm_frota_ops.vehicles where id=mm_frota_write.txt(payload,'vehicleId',true,300) for update;
     else
       target_id:=mm_frota_write.txt(payload,'id',true,300);
-      select * into o from mm_frota_ops.operations op where op.kind=mutate.kind and op.id=target_id for update;
+      select * into o from mm_frota_ops.operations op where op.kind=op_kind and op.id=target_id for update;
       perform mm_frota_write.require(o.id is not null,'Access denied','42501');
       select * into v from mm_frota_ops.vehicles where id=o.vehicle_id for update;
     end if;
@@ -190,7 +190,7 @@ begin
       end if;
       update mm_frota_ops.vehicles set current_km=odometer where id=v.id;
     else
-      if kind='route' then
+      if op_kind='route' then
         select * into r from mm_frota_ops.routes where id=target_id;
         perform mm_frota_write.require(r.id is not null,'Route detail missing'); before_data:=to_jsonb(o)||to_jsonb(r);
       else
@@ -205,7 +205,7 @@ begin
         perform mm_frota_write.require(o.status='em_andamento','Operation already closed','40001');
         if action='route.cancel' then
           reason:=btrim(mm_frota_write.txt(payload,'reason',true,300));
-          update mm_frota_ops.operations op set status='cancelada',cancel_reason=reason,canceled_at=happened where op.kind=mutate.kind and op.id=target_id returning * into o;
+          update mm_frota_ops.operations op set status='cancelada',cancel_reason=reason,canceled_at=happened where op.kind=op_kind and op.id=target_id returning * into o;
         else
           odometer:=mm_frota_write.num(payload,'endKm',0,1000000000);
           perform mm_frota_write.require(odometer>=greatest(o.start_km,coalesce(v.current_km,0)),'Final KM below current odometer');
@@ -213,11 +213,11 @@ begin
             perform mm_frota_write.require(payload?'reviewOrigem' and o.start_km=mm_frota_write.num(payload,'reviewStartKm',0,1000000000) and o.vehicle_id=mm_frota_write.txt(payload,'reviewVehicleId',true,300) and o.driver_id=mm_frota_write.txt(payload,'reviewDriverId',true,300) and r.origem is not distinct from mm_frota_write.txt(payload,'reviewOrigem'),'Reviewed route changed; confirm again','40001');
             update mm_frota_ops.routes set destino=mm_frota_write.txt(payload,'destino'),observacoes=mm_frota_write.txt(payload,'observacoes') where id=target_id returning * into r;
           end if;
-          update mm_frota_ops.operations op set status=case when action='route.finish' then 'finalizada' else 'concluida' end,end_km=odometer,end_at=happened where op.kind=mutate.kind and op.id=target_id returning * into o;
+          update mm_frota_ops.operations op set status=case when action='route.finish' then 'finalizada' else 'concluida' end,end_km=odometer,end_at=happened where op.kind=op_kind and op.id=target_id returning * into o;
           update mm_frota_ops.vehicles set current_km=odometer where id=v.id;
         end if;
       end if;
-      after_data:=to_jsonb(o)||case when kind='route' then to_jsonb(r) else to_jsonb(m) end;
+      after_data:=to_jsonb(o)||case when op_kind='route' then to_jsonb(r) else to_jsonb(m) end;
     end if;
     result:=jsonb_build_object('id',target_id,'record',after_data);
   end if;
